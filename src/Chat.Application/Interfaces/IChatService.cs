@@ -37,7 +37,7 @@ public interface IChatService
     Task<IReadOnlyList<MessageDto>> GetUndeliveredMessagesAsync(
     Guid recipientId);
 
-    Task ClearConversationAsync(int conversationId, Guid userId, bool mediaOnly);
+    Task<(DateTime? ClearedAt, int? ThroughMessageId)> ClearConversationAsync(int conversationId, Guid userId, bool mediaOnly);
 
     Task DeleteConversationForMeAsync(int conversationId, Guid userId);
 

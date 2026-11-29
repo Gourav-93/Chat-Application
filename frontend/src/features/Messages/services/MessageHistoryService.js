@@ -961,14 +961,14 @@ export function createMessageHistoryService(
 
     async deleteMessageForMe(messageId) {
       checkSession();
-      if (!current || current.retired || current.connection.state !== HubConnectionState.Connected) throw new Error("Chat is disconnected.");
-      return current.connection.invoke("DeleteMessageForMe", messageId);
+      if (!Number.isInteger(messageId) || messageId < 1) throw new Error("Invalid message.");
+      return command("DeleteMessageForMe", [messageId]);
     },
 
     async deleteMessageForEveryone(messageId) {
       checkSession();
-      if (!current || current.retired || current.connection.state !== HubConnectionState.Connected) throw new Error("Chat is disconnected.");
-      return current.connection.invoke("DeleteMessageForEveryone", messageId);
+      if (!Number.isInteger(messageId) || messageId < 1) throw new Error("Invalid message.");
+      return command("DeleteMessageForEveryone", [messageId]);
     },
 
     request(conversationId, page, pageSize, isCurrent) {

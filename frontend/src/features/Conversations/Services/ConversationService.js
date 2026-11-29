@@ -30,6 +30,11 @@ export async function clearConversation(conversationId, kind, signal) {
   if (data?.conversationId !== conversationId || data?.mediaOnly !== (kind === "media")) {
     throw new Error("The server returned an unexpected clear response.");
   }
+  if ((data.clearedAt == null) !== (data.throughMessageId == null) ||
+      (data.clearedAt != null && (!Number.isSafeInteger(data.throughMessageId) ||
+        !Number.isFinite(Date.parse(data.clearedAt))))) {
+    throw new Error("The server returned an invalid clear cutoff.");
+  }
   return data;
 }
 

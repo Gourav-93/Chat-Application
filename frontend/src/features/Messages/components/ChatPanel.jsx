@@ -9,7 +9,8 @@
  */
 
 import { Fragment, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { ArrowLeft, Check, CheckCheck, EllipsisVertical, LoaderCircle, MessageCircleMore, Pencil, UserRound } from "lucide-react";
+import { createPortal } from "react-dom";
+import { ArrowLeft, Check, CheckCheck, ChevronDown, LoaderCircle, MessageCircleMore, Pencil, Trash2, UserRound } from "lucide-react";
 import { ThemeContext } from "../../../app/ThemeContext";
 import emojiRegex from "emoji-regex";
 import { getDisplayName } from "../../../shared/lib/displayIdentity";
@@ -91,6 +92,8 @@ export default function ChatPanel({
   const [editText, setEditText] = useState("");
   const [editError, setEditError] = useState("");
   const [editBusy, setEditBusy] = useState(false);
+  const [messageMenu, setMessageMenu] = useState(null);
+  const messageMenuRef = useRef(null);
   const [deleteDialog, setDeleteDialog] = useState(null);
   const [deleteBusy, setDeleteBusy] = useState(false);
   const deleteRequestRef = useRef(false);
@@ -100,7 +103,8 @@ export default function ChatPanel({
   const closeDelete = useCallback(() => {
     const focus = deleteDialog?.returnFocus;
     setDeleteDialog(null);
-    window.requestAnimationFrame(() => focus?.focus?.({ preventScroll: true }));
+    window.requestAnimationFrame(() => (focus?.isConnected ? focus : headingRef.current)
+      ?.focus?.({ preventScroll: true }));
   }, [deleteDialog]);
   useEffect(() => {
     if (!deleteDialog) return undefined;
@@ -143,6 +147,14 @@ export default function ChatPanel({
   const activityError = activity.error || session.receiptError;
   const canLoadOlder = Boolean(selectionKey && history.hasMore && !busy &&
     !history.error && !history.requiresSignIn);
+  const menuMessage = messageMenu?.message;
+  const canEditMenuMessage = Boolean(menuMessage && messageMenu.own && !blocked &&
+    !menuMessage.isDeletedForEveryone && menuMessage.type === 0 &&
+    !menuMessage.attachments?.length &&
+    currentTime <= Date.parse(menuMessage.sentAt) + 15 * 60 * 1000);
+  const canDeleteForEveryone = Boolean(menuMessage && messageMenu.own &&
+    !menuMessage.isDeletedForEveryone &&
+    currentTime <= Date.parse(menuMessage.sentAt) + 48 * 60 * 60 * 1000);
 
   const activeEdit = editing?.selectionKey === selectionKey && !blocked && !session.requiresSignIn
     ? editing.message : null;
@@ -157,10 +169,108 @@ export default function ChatPanel({
     setEditing(null);
     setEditError("");
   };
-  const requestDelete = (message, everyone) => {
+  const requestDelete = (message, everyone, returnFocus = document.activeElement) => {
     setDeleteError("");
-    setDeleteDialog({ message, everyone, returnFocus: document.activeElement });
+    setDeleteDialog({ message, everyone, returnFocus });
   };
+  const closeMessageMenu = () => {
+    setMessageMenu(null);
+  };
+  const toggleMessageMenu = (event, message, own) => {
+    const anchor = event.currentTarget;
+    if (messageMenu?.id === message.id) {
+      closeMessageMenu();
+      return;
+    }
+    setMessageMenu({ id: message.id, message, own, anchor, left: 8, top: 8,
+      maxHeight: window.innerHeight - 16, visible: false });
+  };
+  useLayoutEffect(() => {
+    if (!messageMenu) return undefined;
+    const menu = messageMenuRef.current;
+    const anchor = messageMenu.anchor;
+    const bubble = anchor?.closest("[data-message-bubble]")?.getBoundingClientRect();
+    const messageBounds = anchor?.closest("[data-message-bubble]")?.parentElement?.getBoundingClientRect();
+    if (!menu || !bubble) return undefined;
+    const margin = 8;
+    const gap = 6;
+    const bounds = menu.getBoundingClientRect();
+    const width = Math.min(bounds.width, window.innerWidth - margin * 2);
+    const visible = viewportRef.current?.getBoundingClientRect();
+    const safeTop = Math.max(margin, visible?.top ?? margin);
+    const safeBottom = Math.min(window.innerHeight - margin, visible?.bottom ?? window.innerHeight - margin);
+    const height = Math.min(bounds.height, safeBottom - safeTop);
+    const fitsLeft = bubble.left - gap - width >= margin;
+    const fitsRight = bubble.right + gap + width <= window.innerWidth - margin;
+    let left;
+    let top;
+    let maxHeight = Math.max(48, safeBottom - safeTop);
+    if ((messageMenu.own && fitsLeft) || !fitsRight && fitsLeft) {
+      left = bubble.left - gap - width;
+      top = anchor.getBoundingClientRect().top;
+    } else if (fitsRight) {
+      left = bubble.right + gap;
+      top = anchor.getBoundingClientRect().top;
+    } else {
+      const below = safeBottom - (messageBounds?.bottom ?? bubble.bottom) - gap;
+      const above = (messageBounds?.top ?? bubble.top) - safeTop - gap;
+      const openBelow = below >= height || below >= above;
+      maxHeight = Math.max(48, Math.min(height, Math.max(48, openBelow ? below : above)));
+      left = messageMenu.own ? bubble.right - width : bubble.left;
+      top = openBelow ? (messageBounds?.bottom ?? bubble.bottom) + gap :
+        (messageBounds?.top ?? bubble.top) - maxHeight - gap;
+    }
+    left = Math.max(margin, Math.min(left, window.innerWidth - width - margin));
+    top = Math.max(safeTop, Math.min(top, safeBottom - Math.min(height, maxHeight)));
+    if (messageMenu.left !== left || messageMenu.top !== top || messageMenu.maxHeight !== maxHeight) {
+      setMessageMenu((current) => current?.id === messageMenu.id
+        ? { ...current, left, top, maxHeight } : current);
+    }
+    const frame = !messageMenu.visible
+      ? window.requestAnimationFrame(() => setMessageMenu((current) => current?.id === messageMenu.id
+        ? { ...current, visible: true } : current))
+      : null;
+    menu.querySelector("button")?.focus({ preventScroll: true });
+    return () => { if (frame !== null) window.cancelAnimationFrame(frame); };
+  }, [messageMenu]);
+  useEffect(() => {
+    if (!messageMenu) return undefined;
+    const closeOutside = (event) => {
+      if (!messageMenuRef.current?.contains(event.target) && !messageMenu.anchor?.contains(event.target)) {
+        setMessageMenu(null);
+      }
+    };
+    const onKeyDown = (event) => {
+      const items = [...(messageMenuRef.current?.querySelectorAll("button[role='menuitem']") ?? [])];
+      const index = items.indexOf(document.activeElement);
+      if (event.key === "Escape") {
+        event.preventDefault();
+        const anchor = messageMenu.anchor;
+        setMessageMenu(null);
+        window.requestAnimationFrame(() => anchor?.focus?.({ preventScroll: true }));
+      } else if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+        event.preventDefault();
+        items[(index + (event.key === "ArrowDown" ? 1 : items.length - 1)) % items.length]?.focus();
+      } else if (event.key === "Home") {
+        event.preventDefault(); items[0]?.focus();
+      } else if (event.key === "End") {
+        event.preventDefault(); items.at(-1)?.focus();
+      } else if (event.key === "Tab") setMessageMenu(null);
+    };
+    const viewport = viewportRef.current;
+    const closeOnScroll = () => setMessageMenu(null);
+    const closeOnResize = () => setMessageMenu(null);
+    document.addEventListener("pointerdown", closeOutside);
+    document.addEventListener("keydown", onKeyDown);
+    viewport?.addEventListener("scroll", closeOnScroll, { passive: true });
+    window.addEventListener("resize", closeOnResize);
+    return () => {
+      document.removeEventListener("pointerdown", closeOutside);
+      document.removeEventListener("keydown", onKeyDown);
+      viewport?.removeEventListener("scroll", closeOnScroll);
+      window.removeEventListener("resize", closeOnResize);
+    };
+  }, [messageMenu]);
   const confirmDelete = async () => {
     if (!deleteDialog || deleteRequestRef.current) return;
     deleteRequestRef.current = true;
@@ -540,37 +650,33 @@ export default function ChatPanel({
                   </li>
                 )}
                 <li data-message-id={message.id}
-                  className={"flex " + (own ? "justify-end" : "justify-start")}>
+                  className={"group flex " + (own ? "justify-end" : "justify-start")}>
                   <div className="min-w-0 max-w-[90%] sm:max-w-[80%] lg:max-w-[70%]">
-                    <div className={emojiOnly ? undefined : "rounded-2xl px-3 py-2 shadow-sm " +
+                    <div data-message-bubble className={"flex w-fit min-w-0 max-w-full items-start gap-1 " +
+                      (emojiOnly ? "" : "rounded-2xl px-3 py-2 shadow-sm ") +
                       (own ? "rounded-br-md bg-blue-600 text-white" :
                         isDark ? "rounded-bl-md bg-[#1b2b45] text-slate-100" :
                           "rounded-bl-md border border-slate-200 bg-white text-slate-900")}>
-                      <span className="sr-only">{own ? "You" : displayName}: </span>
-                      <MessageAttachments attachments={message.attachments} />
-                      <MessageLocation location={message.location} />
-                      {message.text && <p className={"chat-flag-text whitespace-pre-wrap [overflow-wrap:anywhere] " +
-                        (emojiOnly ? "text-3xl leading-tight sm:text-4xl" : "text-sm leading-5")}>
-                        {message.text}
-                      </p>}
+                      <div className="min-w-0 flex-1">
+                        <span className="sr-only">{own ? "You" : displayName}: </span>
+                        <MessageAttachments attachments={message.attachments} />
+                        <MessageLocation location={message.location} />
+                        {message.text && <p className={"chat-flag-text whitespace-pre-wrap [overflow-wrap:anywhere] " +
+                          (emojiOnly ? "text-3xl leading-tight sm:text-4xl" : "text-sm leading-5")}>
+                          {message.text}
+                        </p>}
+                      </div>
+                      <button type="button"
+                        id={`message-menu-trigger-${message.id}`}
+                        aria-label={`Actions for message${message.text ? `: ${message.text.slice(0, 80)}` : ""}`}
+                        aria-haspopup="menu" aria-expanded={messageMenu?.id === message.id}
+                        onClick={(event) => toggleMessageMenu(event, message, own)}
+                        className="-mr-1 -mt-1 flex size-7 shrink-0 items-center justify-center self-start rounded-full bg-black/10 text-current opacity-0 shadow-sm transition-opacity duration-150 hover:bg-black/20 focus-visible:opacity-100 focus-visible:outline-2 focus-visible:outline-blue-400 group-hover:opacity-100 group-focus-within:opacity-100 [@media(hover:none)]:opacity-100 motion-reduce:transition-none">
+                        <ChevronDown size={15} aria-hidden="true" />
+                      </button>
                     </div>
                     <div className={"mt-1 flex min-w-0 flex-wrap items-center justify-end gap-1 px-1 text-[11px] " + muted}>
-                      {!message.isDeletedForEveryone && <details className="relative mr-auto group">
-                        <summary className="flex min-h-8 min-w-8 cursor-pointer list-none items-center justify-center rounded-lg hover:bg-slate-500/10 focus-visible:outline-2 focus-visible:outline-blue-500" aria-label="Message actions"><EllipsisVertical size={15} aria-hidden="true" /></summary>
-                        <div className={`absolute bottom-8 left-0 z-10 w-44 rounded-xl border p-1 shadow-xl ${isDark ? "border-[#293854] bg-[#111d31] text-slate-200" : "border-slate-200 bg-white text-slate-700"}`}>
-                          <button type="button" className="min-h-11 w-full rounded-lg px-3 text-left text-sm hover:bg-slate-500/10 focus-visible:outline-2 focus-visible:outline-blue-500" onClick={() => requestDelete(message, false)}>Delete for me</button>
-                          {own && currentTime <= Date.parse(message.sentAt) + 48 * 60 * 60 * 1000 && <button type="button" className="min-h-11 w-full rounded-lg px-3 text-left text-sm hover:bg-slate-500/10 focus-visible:outline-2 focus-visible:outline-blue-500" onClick={() => requestDelete(message, true)}>Delete for everyone</button>}
-                        </div>
-                      </details>}
                       {message.editedAt && <span className="mr-auto">Edited</span>}
-                      {own && message.type === 0 && !message.attachments?.length &&
-                        currentTime <= Date.parse(message.sentAt) + 15 * 60 * 1000 && (
-                        <button type="button" onClick={() => beginEdit(message)}
-                          className="mr-1 inline-flex min-h-8 items-center gap-1 rounded px-1.5 text-[11px] font-medium hover:text-blue-400 focus-visible:outline-2 focus-visible:outline-blue-500"
-                          aria-label="Edit message">
-                          <Pencil size={12} aria-hidden="true" /> Edit
-                        </button>
-                      )}
                       {timestamp ? (
                         <time dateTime={timestamp.iso} title={timestamp.full} aria-label={timestamp.full}>
                           {timestamp.label}
@@ -622,6 +728,28 @@ export default function ChatPanel({
         disabled={blocks?.loading || blocks?.busy || session.status !== "connected" || session.requiresSignIn || busy || Boolean(history.error)}
         error={activeEdit ? editError : session.sending?.conversationId === conversation.conversationId ? session.sending.error : ""} />}
       {blocks?.error && <p role="alert" className="px-4 py-2 text-sm">{blocks.error} <button type="button" className="min-h-11 underline" onClick={blocks.retry}>Retry</button></p>}
+      {messageMenu && createPortal(
+        <div ref={messageMenuRef} role="menu" aria-labelledby={`message-menu-trigger-${messageMenu.id}`}
+          style={{ left: messageMenu.left, top: messageMenu.top, maxHeight: messageMenu.maxHeight }}
+          className={`fixed z-[100] w-48 max-w-[calc(100vw-1rem)] overflow-y-auto rounded-xl border p-1 shadow-xl transition-[opacity,transform] duration-150 ease-out motion-reduce:transition-none ${messageMenu.visible ? "scale-100 opacity-100" : "scale-95 opacity-0"} ${isDark ? "border-[#293854] bg-[#111d31] text-slate-200" : "border-slate-200 bg-white text-slate-700"}`}>
+          {canEditMenuMessage && <button type="button" role="menuitem"
+            onClick={() => { setMessageMenu(null); beginEdit(menuMessage); }}
+            className="flex min-h-10 w-full items-center gap-2 rounded-lg px-3 text-left text-sm hover:bg-slate-500/10 focus-visible:outline-2 focus-visible:outline-blue-500">
+            <Pencil size={15} aria-hidden="true" /> Edit
+          </button>}
+          {canEditMenuMessage && <div role="separator" className="my-1 border-t border-slate-500/20" />}
+          <button type="button" role="menuitem"
+            onClick={() => { setMessageMenu(null); requestDelete(menuMessage, false, messageMenu.anchor); }}
+            className="flex min-h-10 w-full items-center gap-2 rounded-lg px-3 text-left text-sm hover:bg-slate-500/10 focus-visible:outline-2 focus-visible:outline-blue-500">
+            <Trash2 size={15} aria-hidden="true" /> Delete for Me
+          </button>
+          {canDeleteForEveryone && <button type="button" role="menuitem"
+            onClick={() => { setMessageMenu(null); requestDelete(menuMessage, true, messageMenu.anchor); }}
+            className="flex min-h-10 w-full items-center gap-2 rounded-lg px-3 text-left text-sm hover:bg-slate-500/10 focus-visible:outline-2 focus-visible:outline-blue-500">
+            <Trash2 size={15} aria-hidden="true" /> Delete for Everyone
+          </button>}
+        </div>, document.body,
+      )}
       {deleteDialog && <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4" role="presentation">
         <div ref={deleteDialogRef} role="dialog" tabIndex={-1} aria-modal="true" aria-labelledby="delete-message-title"
           onKeyDown={(event) => {

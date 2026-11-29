@@ -4,7 +4,7 @@ This guide covers three message features in Sandesh: editing a recently sent tex
 
 ## Local setup and database migration
 
-Start with the [root local setup](../README.md#local-setup) when configuring a new machine. Existing installations should follow the [database setup guide](database-setup.md) to identify and verify the local SQL Server target. Preserve existing User Secrets and confirm the runtime database before applying migrations. Startup does not apply migrations automatically.
+Start with the [root local setup](../README.md#local-setup) when configuring a new machine. Existing installations should follow the [database setup guide](database-setup.md) to identify and verify the local SQL Server target. Preserve existing User Secrets and confirm the runtime database before applying migrations. Startup does not apply migrations automatically. For teammate setup, migration inspection/update commands, and a two-account clear verification checklist, see the dedicated [Clear messages and Clear media setup guide](clear-chat-setup.md).
 
 The current migration sequence is:
 
@@ -16,8 +16,10 @@ The current migration sequence is:
 20261125111351_AddMessageLocation
 20261125120551_AddMessageEditedAt
 20261125170159_AddPerUserConversationClearCutoffs
+20261125105245_AddSecretCodeToUserPrivacySettings
 20261126061034_AddSensitiveDataProtection
 20261126061256_RemovePlaintextSensitiveData
+20261126130302_AddMessageAndChatDeletion
 ```
 
 Use the [current staged database procedure](database-protection.md) for every installation. Confirm the target and applied history before selecting a migration. An older feature target can request a downgrade on a newer database. If protection removal is already recorded but earlier edit or clear IDs are absent, stop for owner review of the physical columns and missing IDs.

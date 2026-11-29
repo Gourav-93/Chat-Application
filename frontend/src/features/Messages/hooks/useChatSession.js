@@ -13,15 +13,39 @@ const EMPTY_MESSAGES = new Map();
 const INITIAL_RECONNECT_DELAY = 1000;
 const MAX_RECONNECT_DELAY = 30_000;
 
-function applyVisibility(previous, { conversationId, mediaOnly }) {
+function parseServerTime(value) {
+  const normalized = typeof value === "string" &&
+    /^\d{4}-\d\d-\d\dT\d\d:\d\d(?::\d\d(?:\.\d+)?)?$/.test(value)
+    ? `${value}Z` : value;
+  return Date.parse(normalized);
+}
+
+export function applyVisibility(previous, { conversationId, mediaOnly, clearedAt, throughMessageId, deletedForMe }) {
+  if (clearedAt == null && throughMessageId == null && !deletedForMe) return previous;
+  const cutoff = clearedAt ? parseServerTime(clearedAt) : null;
+  if (cutoff !== null && (!Number.isFinite(cutoff) || !Number.isSafeInteger(throughMessageId))) return previous;
   const messages = new Map(previous.messages);
   for (const [id, message] of messages) {
     if (message.conversationId !== conversationId) continue;
+    if (deletedForMe) { messages.delete(id); continue; }
+    const sentAt = parseServerTime(message.sentAt);
+    if (cutoff !== null && (sentAt > cutoff ||
+        (sentAt === cutoff && message.id > throughMessageId))) continue;
     if (!mediaOnly || (!message.text && !message.location)) messages.delete(id);
     else messages.set(id, { ...message, attachments: [] });
   }
+  const prior = previous.visibility?.conversationId === conversationId ? previous.visibility : {};
+  const nextVisibility = deletedForMe
+    ? { conversationId }
+    : mediaOnly
+      ? { ...prior, conversationId, mediaClearedAt: clearedAt,
+          mediaThroughMessageId: throughMessageId }
+      : { ...prior, conversationId, messagesClearedAt: clearedAt,
+          messagesThroughMessageId: throughMessageId };
   return { ...previous, messages,
-    visibility: { conversationId, mediaOnly, version: (previous.visibility?.version || 0) + 1 },
+    visibility: { ...nextVisibility,
+      version: previous.visibility?.conversationId === conversationId
+        ? previous.visibility.version : (previous.visibility?.version || 0) },
     revision: previous.revision + 1 };
 }
 
@@ -414,10 +438,10 @@ export default function useChatSession() {
     if (owner && !requiresSignIn) owner.retryDeliveries();
   }, [owner, requiresSignIn]);
 
-  const clearCachedVisibility = useCallback((conversationId, mediaOnly) => {
+  const clearCachedVisibility = useCallback((conversationId, mediaOnly, cutoff) => {
     if (!owner || requiresSignIn) return;
     setState((previous) => previous?.owner === owner
-      ? applyVisibility(previous, { conversationId, mediaOnly }) : previous);
+      ? applyVisibility(previous, { conversationId, mediaOnly, ...cutoff }) : previous);
   }, [owner, requiresSignIn]);
 
   const deleteMessageForMe = useCallback(async (messageId) => {
