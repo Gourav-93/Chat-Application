@@ -200,6 +200,12 @@ ILogger<ChatHub> logger)
             {
                 try { await _privateEvents.SendAsync(user, message.ConversationId, "MessageDeletedForEveryone", eventData); }
                 catch (Exception ex) { _logger.LogError(ex, "Message {MessageId} was deleted for everyone but notification failed for a participant", messageId); }
+
+                // Deletion changes the persisted unread count for the recipient.
+                // Refresh both participants' conversation snapshots after the
+                // tombstone event so read/delete arrival order cannot leave a stale badge.
+                try { await _privateEvents.SendAsync(user, message.ConversationId, "ConversationUnreadChanged", new { conversationId = message.ConversationId }); }
+                catch (Exception ex) { _logger.LogError(ex, "Message {MessageId} was deleted for everyone but unread refresh notification failed for a participant", messageId); }
             }
         }
         catch (ArgumentException ex) { throw new HubException(ex.Message); }
