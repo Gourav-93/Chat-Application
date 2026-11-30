@@ -47,7 +47,7 @@ ILogger<ChatHub> logger)
 
         // Add connection to the authenticated user's group.
         var sessionIdValue = Context.User?
-    .FindFirst("sid")?.Value;
+            .FindFirst("sid")?.Value;
 
         if (!Guid.TryParse(sessionIdValue, out var sessionId))
         {
