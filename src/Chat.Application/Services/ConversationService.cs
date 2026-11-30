@@ -147,7 +147,7 @@ public class ConversationService : IConversationService
                 Last = visibleMessages.Where(m => m.ConversationId == c.Id)
                     .OrderByDescending(m => m.SentAt).ThenByDescending(m => m.Id).FirstOrDefault(),
                 UnreadCount = visibleMessages.Count(m => m.ConversationId == c.Id &&
-                    m.SenderId != currentUserId && m.ReadAt == null)
+                    m.SenderId != currentUserId && m.ReadAt == null && !m.IsDeletedForEveryone)
             })
             .OrderByDescending(c => c.Last == null ? DateTime.MinValue : c.Last.SentAt)
             .ThenByDescending(c => c.Id)
