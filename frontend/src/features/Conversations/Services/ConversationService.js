@@ -30,6 +30,11 @@ export async function clearConversation(conversationId, kind, signal) {
   if (data?.conversationId !== conversationId || data?.mediaOnly !== (kind === "media")) {
     throw new Error("The server returned an unexpected clear response.");
   }
+  if ((data.clearedAt == null) !== (data.throughMessageId == null) ||
+      (data.clearedAt != null && (!Number.isSafeInteger(data.throughMessageId) ||
+        !Number.isFinite(Date.parse(data.clearedAt))))) {
+    throw new Error("The server returned an invalid clear cutoff.");
+  }
   return data;
 }
 
@@ -53,7 +58,6 @@ export function setHideLockedChats(settings, signal) {
   return api.put("/privacy/hide-locked-chats", settings, { signal });
 }
 
-// A request-specific transform runs after the shared interceptor adds its grant.
 export function withPrivacyToken(token, signal) {
   return {
     signal,
@@ -83,6 +87,23 @@ export async function verifySecretCode(secretCode, signal) {
     { signal },
   );
   return status === 200 ? data : null;
+}
+
+export async function deleteConversationForMe(conversationId, signal) {
+  const { data } = await api.post(
+    `/conversations/${conversationId}/delete-for-me`,
+    null,
+    { signal },
+  );
+
+  if (
+    data?.conversationId !== conversationId ||
+    data?.deletedForMe !== true
+  ) {
+    throw new Error("Unexpected delete chat response.");
+  }
+
+  return data;
 }
 
 export async function getConversations(

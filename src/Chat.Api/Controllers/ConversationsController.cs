@@ -136,22 +136,38 @@ public class ConversationsController : ControllerBase
     [HttpPost("{id:int}/clear-media")]
     public Task<IActionResult> ClearMedia(int id) => Clear(id, true);
 
+    [HttpPost("{id:int}/delete-for-me")]
+    public Task<IActionResult> DeleteChatForMe(int id) => DeleteChat(id);
+
+    private async Task<IActionResult> DeleteChat(int id)
+    {
+        var (userId, sessionId) = PrivacyService.Identity(User);
+        await _privacy.RequireConversationAsync(userId, sessionId, id, PrivacyToken);
+        try
+        {
+            await _chatService.DeleteConversationForMeAsync(id, userId);
+            await _privateEvents.SendWhileUserGateHeldAsync(userId, id, "ConversationVisibilityChanged", new { conversationId = id, deletedForMe = true });
+            return Ok(new { conversationId = id, deletedForMe = true });
+        }
+        catch (UnauthorizedAccessException) { return NotFound(new { message = "Conversation unavailable." }); }
+    }
+
     private async Task<IActionResult> Clear(int id, bool mediaOnly)
     {
         var (userId, sessionId) = PrivacyService.Identity(User);
         await _privacy.RequireConversationAsync(userId, sessionId, id, PrivacyToken);
         try
         {
-            await _chatService.ClearConversationAsync(id, userId, mediaOnly);
+            var cutoff = await _chatService.ClearConversationAsync(id, userId, mediaOnly);
             try
             {
-                await _privateEvents.SendWhileUserGateHeldAsync(userId, id, "ConversationVisibilityChanged", new { conversationId = id, mediaOnly });
+                await _privateEvents.SendWhileUserGateHeldAsync(userId, id, "ConversationVisibilityChanged", new { conversationId = id, mediaOnly, clearedAt = cutoff.ClearedAt, throughMessageId = cutoff.ThroughMessageId });
             }
             catch (Exception ex)
             {
                 _logger.LogError(ex, "Conversation {ConversationId} was cleared but realtime notification failed", id);
             }
-            return Ok(new { conversationId = id, mediaOnly });
+            return Ok(new { conversationId = id, mediaOnly, clearedAt = cutoff.ClearedAt, throughMessageId = cutoff.ThroughMessageId });
         }
         catch (UnauthorizedAccessException) { return NotFound(new { message = "Conversation unavailable." }); }
     }
