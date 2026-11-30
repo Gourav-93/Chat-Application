@@ -2,7 +2,7 @@
  * File: ChatPanel.jsx
  * Purpose: Presents conversation history, live messages, and the controlled composer.
  * Responsibilities:
- * 1. Render presence, typing feedback, receipts, and date-grouped messages with attachments and emoji styling.
+ * 1. Render presence, typing feedback, receipts, and date-grouped messages with compact image, location, and emoji layouts.
  * 2. Show history load states and actionable session or activity errors.
  * 3. Support both themes, mobile Back navigation, and accessible focus.
  * 4. Preserve scroll position and keyboard focus during older-message pagination.
@@ -136,6 +136,7 @@ export default function ChatPanel({
   ), [messages]);
   const busy = history.isLoading || history.isLoadingOlder;
   const muted = isDark ? "text-slate-400" : "text-slate-500";
+  const imageBorder = isDark ? "border-[#293854]" : "border-slate-200";
   const activityAvailable = session.status === "connected" && !session.requiresSignIn;
   const blocked = blocks?.isBlocked(conversation?.otherUserId) ?? false;
   const showTyping = activityAvailable && isTyping && !blocked;
@@ -629,6 +630,10 @@ export default function ChatPanel({
             const own = Boolean(history.userId) &&
               message.senderId.toLowerCase() === String(history.userId).toLowerCase();
             const emojiOnly = emojiOnlyByMessage[index];
+            const groupedImages = !message.location && message.attachments?.length > 0 &&
+              message.attachments.every(attachment => attachment.contentType?.startsWith("image/"));
+            const locationOnly = Boolean(message.location && !message.attachments?.length);
+            const compactMedia = groupedImages || locationOnly;
             const receiptStatus = own ? getReceiptStatus(message) : null;
             const ReceiptIcon = receiptStatus === "Sent" ? Check : CheckCheck;
             const timestamp = formatMessageTimestamp(message.sentAt);
@@ -651,18 +656,24 @@ export default function ChatPanel({
                 )}
                 <li data-message-id={message.id}
                   className={"group flex " + (own ? "justify-end" : "justify-start")}>
-                  <div className="min-w-0 max-w-[90%] sm:max-w-[80%] lg:max-w-[70%]">
-                    <div data-message-bubble className={"flex w-fit min-w-0 max-w-full items-start gap-1 " +
-                      (emojiOnly ? "" : "rounded-2xl px-3 py-2 shadow-sm ") +
-                      (own ? "rounded-br-md bg-blue-600 text-white" :
-                        isDark ? "rounded-bl-md bg-[#1b2b45] text-slate-100" :
-                          "rounded-bl-md border border-slate-200 bg-white text-slate-900")}>
-                      <div className="min-w-0 flex-1">
+                  <div className={"min-w-0 " + (locationOnly ? "w-72 " : "") + (compactMedia
+                    ? "max-w-[min(90%,24rem)] sm:max-w-[min(80%,24rem)] lg:max-w-[min(70%,24rem)]"
+                    : "max-w-[90%] sm:max-w-[80%] lg:max-w-[70%]")}>
+                    <div data-message-bubble className={compactMedia
+                      ? `${locationOnly ? "w-full" : "w-fit"} relative min-w-0 max-w-full rounded-xl border ${imageBorder} ${own ? "ml-auto" : ""} ${isDark ? "bg-[#111d31] text-slate-100" : "bg-white text-slate-900"}`
+                      : "flex w-fit min-w-0 max-w-full items-start gap-1 " +
+                      (emojiOnly ? "" : "rounded-2xl px-3 py-2 shadow-sm " +
+                        (own ? "rounded-br-md bg-blue-600 text-white" :
+                          isDark ? "rounded-bl-md bg-[#1b2b45] text-slate-100" :
+                            "rounded-bl-md border border-slate-200 bg-white text-slate-900"))}>
+                      <div className={compactMedia ? "min-w-0 overflow-hidden rounded-xl" : "min-w-0 flex-1"}>
                         <span className="sr-only">{own ? "You" : displayName}: </span>
-                        <MessageAttachments attachments={message.attachments} />
-                        <MessageLocation location={message.location} />
+                        <MessageAttachments attachments={message.attachments} groupedImages={groupedImages} imageBorder={imageBorder} />
+                        <MessageLocation location={message.location} embedded={locationOnly} />
+                        {/* Keep long captions within the intrinsic width of the image frame. */}
                         {message.text && <p className={"chat-flag-text whitespace-pre-wrap [overflow-wrap:anywhere] " +
-                          (emojiOnly ? "text-3xl leading-tight sm:text-4xl" : "text-sm leading-5")}>
+                          (emojiOnly ? "text-3xl leading-tight sm:text-4xl" : "text-sm leading-5") +
+                          (groupedImages ? " px-2 py-1.5 [contain:inline-size]" : locationOnly ? " px-2.5 py-1.5" : "")}>
                           {message.text}
                         </p>}
                       </div>
@@ -671,7 +682,10 @@ export default function ChatPanel({
                         aria-label={`Actions for message${message.text ? `: ${message.text.slice(0, 80)}` : ""}`}
                         aria-haspopup="menu" aria-expanded={messageMenu?.id === message.id}
                         onClick={(event) => toggleMessageMenu(event, message, own)}
-                        className="-mr-1 -mt-1 flex size-7 shrink-0 items-center justify-center self-start rounded-full bg-black/10 text-current opacity-0 shadow-sm transition-opacity duration-150 hover:bg-black/20 focus-visible:opacity-100 focus-visible:outline-2 focus-visible:outline-blue-400 group-hover:opacity-100 group-focus-within:opacity-100 [@media(hover:none)]:opacity-100 motion-reduce:transition-none">
+                        className={(compactMedia
+                          ? "absolute right-1 top-1 z-10 bg-black/60 text-white hover:bg-black/80 "
+                          : "-mr-1 -mt-1 bg-black/10 text-current hover:bg-black/20 ") +
+                          "flex size-7 shrink-0 items-center justify-center self-start rounded-full opacity-0 shadow-sm transition-opacity duration-150 focus-visible:opacity-100 focus-visible:outline-2 focus-visible:outline-blue-400 group-hover:opacity-100 group-focus-within:opacity-100 [@media(hover:none)]:opacity-100 motion-reduce:transition-none"}>
                         <ChevronDown size={15} aria-hidden="true" />
                       </button>
                     </div>
