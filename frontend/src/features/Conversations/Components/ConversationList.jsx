@@ -2,7 +2,7 @@
  * File: ConversationList.jsx
  * Purpose: Displays searchable conversation summaries with username-first titles.
  * Responsibilities:
- * 1. Render selectable rows with generic avatars, username-first titles, and last-message details.
+ * 1. Render selectable rows with conversation summaries, full-row highlights, and an accessible action chevron.
  * 2. Filter loaded conversations locally by username or mobile number.
  * 3. Keep cached rows and unread counts visible across outages and show access errors quietly.
  * 4. Keep list scrolling independent of the dashboard header and search input.
@@ -20,6 +20,7 @@ import {
 } from "react";
 import {
   Archive,
+  ChevronDown,
   ChevronRight,
   EllipsisVertical,
   LoaderCircle,
@@ -37,7 +38,17 @@ import { getDisplayName } from "../../../shared/lib/displayIdentity";
 
 // Shared by the list and chat header. Native popovers escape scroll clipping
 // while remaining inside the dashboard's privacy-activity boundary.
-export function ChatActions({ conversation, onAction, onClose, onBlock, isBlocked = false, blockBusy = false, actionBusy = false, pendingConversationId }) {
+export function ChatActions({
+  conversation,
+  onAction,
+  onClose,
+  onBlock,
+  isBlocked = false,
+  blockBusy = false,
+  actionBusy = false,
+  pendingConversationId,
+  triggerVariant = "header",
+}) {
   const { isDark = true } = useContext(ThemeContext) || {};
   const [open, setOpen] = useState(false);
   const triggerRef = useRef(null);
@@ -45,6 +56,13 @@ export function ChatActions({ conversation, onAction, onClose, onBlock, isBlocke
   const id = useId();
   const pending =
     actionBusy && pendingConversationId === conversation.conversationId;
+  const listTrigger = triggerVariant === "list";
+  const TriggerIcon = listTrigger ? ChevronDown : EllipsisVertical;
+  // Hide only the icon on mouse-only devices so the action target keeps its size.
+  const triggerIconClass =
+    listTrigger && !open
+      ? "[@media(hover:hover)_and_(pointer:fine)_and_(not_(any-pointer:coarse))]:opacity-0 group-hover/conversation-row:opacity-100 group-focus-within/conversation-row:opacity-100"
+      : undefined;
 
   useLayoutEffect(() => {
     if (!open) return undefined;
@@ -92,7 +110,9 @@ export function ChatActions({ conversation, onAction, onClose, onBlock, isBlocke
     "min-h-11 w-full rounded-lg px-3 text-left text-sm hover:bg-slate-500/10 focus-visible:outline-2 focus-visible:outline-blue-500 disabled:opacity-50";
   return (
     <div
-      className="shrink-0"
+      className={
+        listTrigger ? "absolute right-0 bottom-1 shrink-0" : "shrink-0"
+      }
       onBlur={(event) => {
         if (
           event.relatedTarget &&
@@ -123,7 +143,11 @@ export function ChatActions({ conversation, onAction, onClose, onBlock, isBlocke
             aria-hidden="true"
           />
         ) : (
-          <EllipsisVertical size={18} aria-hidden="true" />
+          <TriggerIcon
+            size={18}
+            className={triggerIconClass}
+            aria-hidden="true"
+          />
         )}
       </button>
       <div
@@ -138,13 +162,73 @@ export function ChatActions({ conversation, onAction, onClose, onBlock, isBlocke
             close();
           }
         }}
-        className={`fixed m-0 w-48 overflow-y-auto rounded-xl border p-1 shadow-xl ${isDark ? "border-[#293854] bg-[#111d31] text-slate-200" : "border-slate-200 bg-white text-slate-700"}`}>
-        <button type="button" disabled={actionBusy} onClick={() => act("archive")} className={itemClass}>{conversation.isArchived ? "Unarchive chat" : "Archive chat"}</button>
-        <button type="button" disabled={actionBusy} onClick={() => act(conversation.isLocked ? "unlock" : "lock")} className={itemClass}>{conversation.isLocked ? "Remove chat lock" : "Lock chat"}</button>
-        {onBlock && <button type="button" disabled={actionBusy || blockBusy} onClick={() => { close(); onBlock(); }} className={itemClass}>{isBlocked ? "Unblock User" : "Block User"}</button>}
-        <button type="button" disabled={actionBusy} onClick={() => act("clear-messages")} className={itemClass}>Clear messages</button>
-        <button type="button" disabled={actionBusy} onClick={() => act("clear-media")} className={itemClass}>Clear media</button>
-        {onClose && <button type="button" onClick={() => { close(); onClose(); }} className={itemClass}>Close chat</button>}
+        className={`fixed m-0 w-48 overflow-y-auto rounded-xl border p-1 shadow-xl ${isDark ? "border-[#293854] bg-[#111d31] text-slate-200" : "border-slate-200 bg-white text-slate-700"}`}
+      >
+        <button
+          type="button"
+          disabled={actionBusy}
+          onClick={() => act("archive")}
+          className={itemClass}
+        >
+          {conversation.isArchived ? "Unarchive chat" : "Archive chat"}
+        </button>
+        <button
+          type="button"
+          disabled={actionBusy}
+          onClick={() => act(conversation.isLocked ? "unlock" : "lock")}
+          className={itemClass}
+        >
+          {conversation.isLocked ? "Remove chat lock" : "Lock chat"}
+        </button>
+        {onBlock && (
+          <button
+            type="button"
+            disabled={actionBusy || blockBusy}
+            onClick={() => {
+              close();
+              onBlock();
+            }}
+            className={itemClass}
+          >
+            {isBlocked ? "Unblock User" : "Block User"}
+          </button>
+        )}
+        <button
+          type="button"
+          disabled={actionBusy}
+          onClick={() => act("clear-messages")}
+          className={itemClass}
+        >
+          Clear messages
+        </button>
+        <button
+          type="button"
+          disabled={actionBusy}
+          onClick={() => act("clear-media")}
+          className={itemClass}
+        >
+          Clear media
+        </button>
+        <button
+          type="button"
+          disabled={actionBusy}
+          onClick={() => act("delete-chat")}
+          className={itemClass}
+        >
+          Delete chat
+        </button>
+        {onClose && (
+          <button
+            type="button"
+            onClick={() => {
+              close();
+              onClose();
+            }}
+            className={itemClass}
+          >
+            Close chat
+          </button>
+        )}
       </div>
     </div>
   );
@@ -368,12 +452,25 @@ export default function ConversationList({
           const unreadLabel = showUnread
             ? `, ${unreadCount} unread ${unreadCount === 1 ? "message" : "messages"}`
             : "";
+          const selected =
+            selectedConversationId === conversation.conversationId;
+          const selectable = typeof onSelect === "function";
+          const rowBackground = selected
+            ? isDark
+              ? "bg-blue-600/20"
+              : "bg-blue-50"
+            : selectable
+              ? isDark
+                ? "hover:bg-white/5"
+                : "hover:bg-slate-50"
+              : "";
           return (
             <li
               key={conversation.conversationId}
               className={
-                "group relative border-b pr-11 " +
-                (isDark ? "border-[#293854]" : "border-slate-200")
+                "group/conversation-row relative rounded-xl border-b pr-11 transition-colors " +
+                (isDark ? "border-[#293854] " : "border-slate-200 ") +
+                rowBackground
               }
             >
               <button
@@ -382,22 +479,11 @@ export default function ConversationList({
                 aria-label={
                   "Open conversation with " + displayName + unreadLabel
                 }
-                aria-pressed={
-                  selectedConversationId === conversation.conversationId
-                }
+                aria-pressed={selected}
                 aria-disabled={backendUnavailable || undefined}
-                disabled={typeof onSelect !== "function"}
+                disabled={!selectable}
                 onClick={() => onSelect?.(conversation)}
-                className={
-                  "flex w-full min-w-0 gap-3 rounded-xl px-3 py-4 text-left transition-colors focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-blue-500 disabled:cursor-default " +
-                  (selectedConversationId === conversation.conversationId
-                    ? isDark
-                      ? "bg-blue-600/20"
-                      : "bg-blue-50"
-                    : isDark
-                      ? "enabled:hover:bg-white/5"
-                      : "enabled:hover:bg-slate-50")
-                }
+                className="flex w-full min-w-0 gap-3 rounded-xl px-3 py-4 text-left focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-blue-500 disabled:cursor-default"
               >
                 <span
                   aria-hidden="true"
@@ -453,14 +539,13 @@ export default function ConversationList({
                   </span>
                 </span>
               </button>
-              <div className="absolute top-3 right-0">
-                <ChatActions
-                  conversation={conversation}
-                  onAction={onAction}
-                  actionBusy={actionBusy || backendUnavailable}
-                  pendingConversationId={pendingConversationId}
-                />
-              </div>
+              <ChatActions
+                conversation={conversation}
+                onAction={onAction}
+                actionBusy={actionBusy || backendUnavailable}
+                pendingConversationId={pendingConversationId}
+                triggerVariant="list"
+              />
             </li>
           );
         })}
