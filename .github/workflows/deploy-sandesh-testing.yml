@@ -1,6 +1,7 @@
 name: Deploy Sandesh Testing
 
-# Push to main = automatic deploy to sandesh.plutosafe.in (TESTING server only).
+# Push to main = automatic CODE deploy to sandesh.plutosafe.in (TESTING server only).
+# The database is NOT touched here: developers update it themselves (dotnet ef database update).
 # Change the branch name below if needed. "Run workflow" button also works.
 on:
   push:
@@ -41,16 +42,6 @@ jobs:
           npm ci
           npm run build
 
-      - name: Generate migration script
-        env:
-          ConnectionStrings__DefaultConnection: ${{ secrets.EF_SCRIPT_CONNECTION }}
-        run: |
-          dotnet restore Two-Way-Com.csproj
-          dotnet tool install --global dotnet-ef --version 10.0.14
-          dotnet ef migrations script 0 20261126061034_AddSensitiveDataProtection --idempotent -o migrate_expand.sql
-          dotnet ef migrations script --idempotent -o migrate.sql
-          dotnet ef migrations script 0 20261126061034_AddSensitiveDataProtection --idempotent -o migrate_expand.sql
-
       - name: Publish backend (self-contained linux-x64)
         run: |
           dotnet publish Two-Way-Com.csproj -c Release -r linux-x64 --self-contained true -o publish
@@ -61,7 +52,6 @@ jobs:
           mkdir release
           cp -r publish release/publish
           cp -r frontend/dist release/dist
-          cp migrate.sql migrate_expand.sql release/
           tar -czf release.tar.gz -C release .
 
       - name: Upload and deploy
