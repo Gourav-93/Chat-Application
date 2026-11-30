@@ -10,6 +10,14 @@ This release adds staged [database field protection](database-protection.md). Pi
 
 The app, maintenance command and EF factory share the web project configuration and typed SQL Server validation. Run from the startup project directory. Offline model and script commands validate connection syntax without opening SQL Server.
 
+To see the connected database's applied and pending migrations, run from the repository root after configuring the intended Development User Secrets:
+
+```powershell
+dotnet ef migrations list --project Two-Way-Com.csproj --startup-project Two-Way-Com.csproj --context ChatDbContext
+```
+
+For the source-only migration list that does not connect, add `--no-connect`; it cannot report applied/pending status. Apply migrations only after verifying the target, backup, and staged protection requirements below. The general forward-update command is `dotnet ef database update --project Two-Way-Com.csproj --startup-project Two-Way-Com.csproj --context ChatDbContext`, but the staged database procedure may require a pinned target or additional backfill and verification first. See the [Clear messages and Clear media setup guide](clear-chat-setup.md) for the feature migration ID and teammate verification steps.
+
 ## SQL Server prerequisites
 
 Use an installed SQL Server instance reachable by your development machine. Windows LocalDB uses the current Windows identity. SQL Server Express, a container, or a remote approved development instance can use integrated authentication or a separately provisioned SQL login, depending on the host.

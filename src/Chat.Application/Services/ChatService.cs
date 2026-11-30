@@ -638,7 +638,7 @@ public class ChatService : IChatService
         settings?.MediaClearedAt is not DateTime cutoff || message.SentAt > cutoff ||
         (message.SentAt == cutoff && message.Id > settings.MediaClearedThroughMessageId);
 
-    public async Task ClearConversationAsync(int conversationId, Guid userId, bool mediaOnly)
+    public async Task<(DateTime? ClearedAt, int? ThroughMessageId)> ClearConversationAsync(int conversationId, Guid userId, bool mediaOnly)
     {
         await using var tx = await _context.Database.BeginTransactionAsync();
         var conversation = await _context.Conversations.SingleOrDefaultAsync(c => c.Id == conversationId &&
@@ -651,14 +651,25 @@ public class ChatService : IChatService
         var latest = await _context.Messages.Where(m => m.ConversationId == conversationId)
             .OrderByDescending(m => m.SentAt).ThenByDescending(m => m.Id)
             .Select(m => new { m.Id, m.SentAt }).FirstOrDefaultAsync();
-        if (latest is null) { await tx.CommitAsync(); return; }
-
         var settings = await _context.UserConversationSettings.SingleOrDefaultAsync(s =>
             s.UserId == userId && s.ConversationId == conversationId);
         if (settings is null)
         {
             settings = new UserConversationSettings { UserId = userId, ConversationId = conversationId, UpdatedAt = DateTime.UtcNow };
             _context.UserConversationSettings.Add(settings);
+        }
+        if (!mediaOnly)
+        {
+            // A full clear supersedes this user's earlier Delete Chat for Me cutoff.
+            settings.ChatDeletedAt = null;
+            settings.ChatDeletedThroughMessageId = null;
+        }
+        if (latest is null)
+        {
+            settings.UpdatedAt = DateTime.UtcNow;
+            await _context.SaveChangesAsync();
+            await tx.CommitAsync();
+            return (null, null);
         }
         if (mediaOnly)
         {
@@ -673,6 +684,7 @@ public class ChatService : IChatService
         settings.UpdatedAt = DateTime.UtcNow;
         await _context.SaveChangesAsync();
         await tx.CommitAsync();
+        return (DateTime.SpecifyKind(latest.SentAt, DateTimeKind.Utc), latest.Id);
     }
 
     public async Task DeleteConversationForMeAsync(int conversationId, Guid userId)

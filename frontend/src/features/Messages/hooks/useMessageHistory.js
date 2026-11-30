@@ -14,6 +14,13 @@ import { mergeMessageContent, mergeMessageReceipts } from "../services/MessageHi
 const PAGE_SIZE = 30;
 const EMPTY_MESSAGES = [];
 
+function parseServerTime(value) {
+  const normalized = typeof value === "string" &&
+    /^\d{4}-\d\d-\d\dT\d\d:\d\d(?::\d\d(?:\.\d+)?)?$/.test(value)
+    ? `${value}Z` : value;
+  return Date.parse(normalized);
+}
+
 // Selection is the dashboard's { conversation, generation } object.
 export default function useMessageHistory(selection, session) {
   const { owner, userId, requiresSignIn } = session;
@@ -107,12 +114,30 @@ export default function useMessageHistory(selection, session) {
   const pageMessages = sameSelection && !expired ? result.messages : EMPTY_MESSAGES;
   const messages = useMemo(() => {
     if (!ownerReady || !conversationId) return EMPTY_MESSAGES;
-    const unique = new Map(pageMessages.filter((message) => session.deleted.get(message.id) !== "me").map((message) => [message.id,
+    const visibility = session.visibility?.conversationId === conversationId ? session.visibility : null;
+    const isWithinCutoff = (message, clearedAt, throughMessageId) => {
+      const cutoff = clearedAt ? parseServerTime(clearedAt) : null;
+      const sentAt = parseServerTime(message.sentAt);
+      return cutoff !== null && (sentAt < cutoff ||
+        (sentAt === cutoff && message.id <= throughMessageId));
+    };
+    const filterVisibility = (message) => {
+      if (!visibility) return message;
+      if (isWithinCutoff(message, visibility.messagesClearedAt, visibility.messagesThroughMessageId)) return null;
+      if (isWithinCutoff(message, visibility.mediaClearedAt, visibility.mediaThroughMessageId)) {
+        if (!message.text && !message.location) return null;
+        return { ...message, attachments: [] };
+      }
+      return message;
+    };
+    const unique = new Map(pageMessages.filter((message) => session.deleted.get(message.id) !== "me")
+      .map(filterVisibility).filter(Boolean).map((message) => [message.id,
       { ...mergeMessageContent(null, message), ...mergeMessageReceipts(null, message) }]));
     for (const message of session.messages.values()) {
       if (message.conversationId === conversationId && session.deleted.get(message.id) !== "me") {
-        unique.set(message.id, { ...mergeMessageContent(unique.get(message.id), message),
-          ...mergeMessageReceipts(unique.get(message.id), message) });
+        const visible = filterVisibility(message);
+        if (visible) unique.set(message.id, { ...mergeMessageContent(unique.get(message.id), visible),
+          ...mergeMessageReceipts(unique.get(message.id), visible) });
       }
     }
     for (const [id, deletion] of session.deleted) {
@@ -133,7 +158,7 @@ export default function useMessageHistory(selection, session) {
     }
     return [...unique.values()].sort((a, b) =>
       Date.parse(a.sentAt) - Date.parse(b.sentAt) || a.id - b.id);
-  }, [ownerReady, conversationId, pageMessages, session.messages, session.receipts, session.deleted]);
+  }, [ownerReady, conversationId, pageMessages, session.messages, session.receipts, session.deleted, session.visibility]);
   const error = !validSession
     ? "Your session could not be authorized. Please sign in again."
     : expired

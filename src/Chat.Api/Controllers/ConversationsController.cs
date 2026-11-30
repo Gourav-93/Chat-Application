@@ -158,16 +158,16 @@ public class ConversationsController : ControllerBase
         await _privacy.RequireConversationAsync(userId, sessionId, id, PrivacyToken);
         try
         {
-            await _chatService.ClearConversationAsync(id, userId, mediaOnly);
+            var cutoff = await _chatService.ClearConversationAsync(id, userId, mediaOnly);
             try
             {
-                await _privateEvents.SendWhileUserGateHeldAsync(userId, id, "ConversationVisibilityChanged", new { conversationId = id, mediaOnly });
+                await _privateEvents.SendWhileUserGateHeldAsync(userId, id, "ConversationVisibilityChanged", new { conversationId = id, mediaOnly, clearedAt = cutoff.ClearedAt, throughMessageId = cutoff.ThroughMessageId });
             }
             catch (Exception ex)
             {
                 _logger.LogError(ex, "Conversation {ConversationId} was cleared but realtime notification failed", id);
             }
-            return Ok(new { conversationId = id, mediaOnly });
+            return Ok(new { conversationId = id, mediaOnly, clearedAt = cutoff.ClearedAt, throughMessageId = cutoff.ThroughMessageId });
         }
         catch (UnauthorizedAccessException) { return NotFound(new { message = "Conversation unavailable." }); }
     }

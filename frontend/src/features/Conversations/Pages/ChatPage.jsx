@@ -992,17 +992,19 @@ const activity = useConversationActivity(
     setActionBusy(true); setPendingConversationId(dialog.conversation.conversationId); setActionMessage(null);
     try {
       if (dialog.kind === "chat") await deleteConversationForMe(dialog.conversation.conversationId, controller.signal);
-      else await clearConversation(dialog.conversation.conversationId, dialog.kind, controller.signal);
+      const clearResult = dialog.kind === "chat" ? null : await clearConversation(dialog.conversation.conversationId, dialog.kind, controller.signal);
       if (controller.signal.aborted) return;
-      session.clearCachedVisibility(dialog.conversation.conversationId, dialog.kind === "media");
+      if (dialog.kind === "chat") session.clearCachedVisibility(dialog.conversation.conversationId,
+        false, { deletedForMe: true });
+      else if (clearResult.clearedAt != null) session.clearCachedVisibility(dialog.conversation.conversationId,
+        dialog.kind === "media", { clearedAt: clearResult.clearedAt, throughMessageId: clearResult.throughMessageId });
       setClearDialog(null);
       window.requestAnimationFrame(() => dialog.returnFocus?.focus?.({ preventScroll: true }));
       setActionMessage({ text: dialog.kind === "chat" ? "Chat deleted from your view" : dialog.kind === "media" ? "Media cleared from your view" : "Messages cleared from your view", error: false });
-      setSelection((previous) => previous.conversation?.conversationId === dialog.conversation.conversationId
-        ? { ...previous, conversation: dialog.kind === "chat" ? null : previous.conversation,
-            generation: previous.generation + 1, focusRequest: dialog.kind === "chat"
-              ? { conversationId: dialog.conversation.conversationId, generation: previous.generation + 1 }
-              : previous.focusRequest } : previous);
+      if (dialog.kind === "chat") setSelection((previous) => previous.conversation?.conversationId === dialog.conversation.conversationId
+        ? { ...previous, conversation: null, generation: previous.generation + 1,
+            focusRequest: { conversationId: dialog.conversation.conversationId, generation: previous.generation + 1 } }
+        : previous);
       refreshConversations();
     } catch (error) {
       if (!controller.signal.aborted) setActionMessage({ text: error?.response?.data?.message || "Unable to clear this chat. Try again.", error: true });
