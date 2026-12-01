@@ -21,7 +21,7 @@ Sandesh also supports per-user hiding of the Locked Chats folder and temporary a
 - A nonempty Locked Chats folder can be hidden per user. While hiding is enabled, an exact Secret Code match reveals the folder and issues a temporary privacy grant. With hiding disabled, the existing Privacy PIN opens Locked Chats.
 - PIN authorization is required for Secret Code settings changes and recovery. Disabling the code turns off hiding and preserves individual conversation locks, archive state, messages, and attachments. The feature requires the additive `AddSecretCodeToUserPrivacySettings` migration. Secret Code verification has no dedicated throttling or lockout. See [Hide Locked Chats and Secret Code](docs/hide-locked-chats.md).
 
-- Image and document sharing through the message composer's `+` menu, with separate Image and Document file pickers, optional captions, and authorized downloads. The current frontend testing implementation selects one file per message; the backend supports multiple attachments.
+- Image and document sharing through the message composer’s `+` menu. Select and preview multiple files, then send them together with an optional caption. Images open individually and documents can be downloaded separately.
 - Private REST uploads/downloads, file size and content validation, attachment ownership, Locked Chat authorization, pending upload cancellation and expiry cleanup. SignalR carries attachment metadata rather than file bytes.
 - Attachment sharing requires Development User Secrets and the additive `AddMessageAttachments` migration. See [Image and Document Sharing](docs/img-doc-setup-documention.md).
 

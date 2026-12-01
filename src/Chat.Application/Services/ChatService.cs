@@ -9,6 +9,7 @@ namespace Chat.Application.Services;
 
 public class ChatService : IChatService
 {
+    internal const string PendingAttachmentsUnavailable = "pending_attachments_unavailable";
     private readonly ChatDbContext _context;
     private readonly ProtectedFields _fields;
     private readonly IUserBlockService _blocks;
@@ -148,11 +149,14 @@ public class ChatService : IChatService
             attachments.Any(a => a.UploadedBy != senderId ||
                 a.ConversationId != dto.ConversationId ||
                 a.MessageId != null || a.Deleting ||
-                a.ExpiresAt <= now || a.FileSize <= 0) ||
-            attachments.Sum(a => a.FileSize) > limits.MaxTotalBytes)
+                a.ExpiresAt <= now || a.FileSize <= 0))
         {
-            throw new ArgumentException(
-                "Attachments are unavailable or exceed the total size limit.");
+            throw new PrivacyException(409, PendingAttachmentsUnavailable,
+                "Some pending attachments are no longer available.");
+        }
+        if (attachments.Sum(a => a.FileSize) > limits.MaxTotalBytes)
+        {
+            throw new ArgumentException("Attachments exceed the total size limit.");
         }
 
         var images = attachments.Count(a => a.ContentType.StartsWith(
@@ -297,7 +301,7 @@ public class ChatService : IChatService
         }
         var attachments = new List<AttachmentDto>();
         if (includeMedia)
-            foreach (var attachment in message.Attachments)
+            foreach (var attachment in message.Attachments.OrderBy(a => a.CreatedAt).ThenBy(a => a.Id))
                 attachments.Add(await AttachmentService.MapAvailableAsync(attachment, _storage));
         return new()
         {

@@ -124,10 +124,16 @@ ILogger<ChatHub> logger)
             throw new HubException("User identity not found.");
 
         MessageDto message;
-        using (await _privacyAccess.EnterAsync(senderId, Context.ConnectionAborted))
+        try
         {
+            using var access = await _privacyAccess.EnterAsync(senderId, Context.ConnectionAborted);
             await RequirePrivacyAsync(dto.ConversationId);
             message = await _chatService.SendMessageAsync(dto, senderId);
+        }
+        catch (PrivacyException ex) when (ex.Code == ChatService.PendingAttachmentsUnavailable)
+        {
+            // A recognized rejection lets the composer refresh expired upload IDs safely.
+            throw new HubException(ex.Code);
         }
         await _privateEvents.SendAsync(message.SenderId, message.ConversationId, "ReceiveMessage", message);
         await _privateEvents.SendAsync(message.ReceiverId, message.ConversationId, "ReceiveMessage", message);
