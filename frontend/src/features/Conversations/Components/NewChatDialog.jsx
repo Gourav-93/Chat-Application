@@ -205,14 +205,11 @@ export default function NewChatDialog({ onClose, onStarted }) {
               placeholder="9876543210"
               aria-label="10-digit mobile number"
               aria-invalid={Boolean(validationError)}
-              aria-describedby={id + "-help" + (validationError ? " " + id + "-validation" : "")}
+              aria-describedby={validationError ? id + "-validation" : undefined}
               className={"min-h-11 min-w-0 w-full flex-1 bg-transparent px-3 py-3 text-base outline-none disabled:opacity-60 sm:px-4 sm:text-sm " +
                 (isDark ? "text-white placeholder:text-slate-500" : "text-slate-900 placeholder:text-slate-400")}
             />
           </div>
-          <p id={id + "-help"} className={"mt-2 text-xs leading-5 " + muted}>
-            Enter exactly 10 digits. Country code +91 is added automatically.
-          </p>
           {validationError && <p id={id + "-validation"} role="alert"
             className={"mt-2 text-sm " + (isDark ? "text-red-300" : "text-red-600")}>{validationError}</p>}
           <button type="submit" disabled={searching || creating !== null || inviting}
