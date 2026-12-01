@@ -881,7 +881,7 @@ export function createMessageHistoryService(
       return connect();
     },
 
-    async send(conversationId, value, attachmentIds = [], clientMessageId = null, location = null) {
+    async send(conversationId, value, attachmentIds = [], clientMessageId = null, location = null, replyToMessageId = null) {
       checkSession();
       const text = value.trim();
       if (
@@ -912,6 +912,7 @@ export function createMessageHistoryService(
           text,
           attachmentIds,
           clientMessageId,
+          ...(replyToMessageId == null ? {} : { replyToMessageId }),
           ...(location ? { location } : {}),
         });
       });

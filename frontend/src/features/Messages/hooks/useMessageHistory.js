@@ -8,6 +8,7 @@
  * 4. Deduplicate and order messages, with 30-message pages and explicit UI states.
  */
 
+import { previewFromMessage } from "../components/replyPreview";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { mergeMessageContent, mergeMessageReceipts } from "../services/MessageHistoryService";
 
@@ -136,8 +137,14 @@ export default function useMessageHistory(selection, session) {
     for (const message of session.messages.values()) {
       if (message.conversationId === conversationId && session.deleted.get(message.id) !== "me") {
         const visible = filterVisibility(message);
-        if (visible) unique.set(message.id, { ...mergeMessageContent(unique.get(message.id), visible),
-          ...mergeMessageReceipts(unique.get(message.id), visible) });
+        if (visible) {
+          const pageMessage = unique.get(message.id);
+          const content = mergeMessageContent(pageMessage, visible);
+          // The server's history preview has been checked for this viewer.
+          // A cached live message can predate a visibility change.
+          if (pageMessage?.replyPreview) content.replyPreview = pageMessage.replyPreview;
+          unique.set(message.id, { ...content, ...mergeMessageReceipts(pageMessage, visible) });
+        }
       }
     }
     for (const [id, deletion] of session.deleted) {
@@ -156,8 +163,27 @@ export default function useMessageHistory(selection, session) {
         unique.set(id, { ...message, ...mergeMessageReceipts(message, receipt) });
       }
     }
-    return [...unique.values()].sort((a, b) =>
-      Date.parse(a.sentAt) - Date.parse(b.sentAt) || a.id - b.id);
+    return [...unique.values()].map((message) => {
+      if (!message.replyToMessageId || message.isDeletedForEveryone) return message;
+      const deletion = session.deleted.get(message.replyToMessageId);
+      const original = unique.get(message.replyToMessageId);
+      const preview = message.replyPreview;
+      let replyPreview = preview;
+      if (deletion === "me" || (preview?.sentAt && isWithinCutoff(
+        { id: message.replyToMessageId, sentAt: preview.sentAt },
+        visibility?.messagesClearedAt, visibility?.messagesThroughMessageId))) {
+        replyPreview = { text: "Message unavailable" };
+      } else if (deletion === "everyone") {
+        replyPreview = { text: "This message was deleted" };
+      } else if (original && preview?.senderId) {
+        replyPreview = previewFromMessage(original);
+      } else if (preview?.sentAt && isWithinCutoff(
+        { id: message.replyToMessageId, sentAt: preview.sentAt },
+        visibility?.mediaClearedAt, visibility?.mediaThroughMessageId)) {
+        replyPreview = preview.text ? { ...preview, kind: null } : { text: "Message unavailable" };
+      }
+      return { ...message, replyPreview };
+    }).sort((a, b) => Date.parse(a.sentAt) - Date.parse(b.sentAt) || a.id - b.id);
   }, [ownerReady, conversationId, pageMessages, session.messages, session.receipts, session.deleted, session.visibility]);
   const error = !validSession
     ? "Your session could not be authorized. Please sign in again."

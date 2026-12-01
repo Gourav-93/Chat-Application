@@ -48,10 +48,16 @@ function isTypedColon(event, isSingleInsertion = false) {
   );
 }
 
+import ReplyQuote from "./ReplyQuote";
+
 export default function MessageComposer({
   value,
   onChange,
   onSend,
+  reply,
+  replyPreview,
+  onCancelReply,
+  userId,
   pending,
   disabled,
   error,
@@ -79,6 +85,9 @@ export default function MessageComposer({
   const [emojiOpen, setEmojiOpen] = useState(false);
   const composerRef = useRef(null);
   const textareaRef = useRef(null);
+  useEffect(() => {
+    if (reply && !editing) textareaRef.current?.focus({ preventScroll: true });
+  }, [reply, editing]);
   useEffect(() => {
     if (!editing) return;
     const input = textareaRef.current;
@@ -579,6 +588,17 @@ export default function MessageComposer({
       <form onSubmit={submit} aria-busy={busy}
         className={"shrink-0 border-t px-3 py-2 sm:px-4 " +
           (isDark ? "border-[#293854] bg-[#111d31]" : "border-slate-200 bg-white")}>
+        {reply && !editing && <div className="mb-2 flex items-center gap-1 rounded-lg bg-slate-500/10">
+          <ReplyQuote preview={replyPreview} userId={userId} />
+          <button type="button" aria-label="Cancel reply" disabled={pending}
+            onClick={() => {
+              onCancelReply();
+              textareaRef.current?.focus({ preventScroll: true });
+            }}
+            className="grid size-11 shrink-0 place-items-center rounded-lg hover:bg-slate-500/10 focus-visible:outline-2 focus-visible:outline-blue-500 disabled:opacity-50">
+            <X size={18} aria-hidden="true" />
+          </button>
+        </div>}
         {editing && <div className="mb-2 flex min-w-0 items-center gap-2 rounded-lg border border-blue-500/30 px-3 py-2 text-sm">
           <div className="min-w-0 flex-1"><span className="font-semibold">Editing message</span>
             <p className="truncate opacity-75">{editing.text}</p></div>

@@ -1,6 +1,9 @@
 namespace Chat.Application.DTOs;
 public class MessageDto
 {
+  public int? ReplyToMessageId { get; set; }
+  public ReplyPreviewDto? ReplyPreview { get; set; }
+  internal MessageDto CopyForViewer() => (MessageDto)MemberwiseClone();
   public LocationDto? Location { get; set; }
   public int Type {get;set;}
   public List<AttachmentDto> Attachments {get;set;}=[];
@@ -17,3 +20,5 @@ public class MessageDto
   public DateTime? EditedAt { get; set; }
     public bool IsDeletedForEveryone { get; set; }
 }
+
+public sealed record ReplyPreviewDto(Guid? SenderId, string? SenderName, string Text, string? Kind, DateTime? SentAt = null);

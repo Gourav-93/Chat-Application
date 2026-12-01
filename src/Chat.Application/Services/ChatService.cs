@@ -74,8 +74,10 @@ public class ChatService : IChatService
 
         if (ids.Count == 0 && !dto.ClientMessageId.HasValue)
         {
+            await ValidateReplyAsync(dto, senderId);
             var textMessage = new Message
             {
+                ReplyToMessageId = dto.ReplyToMessageId,
                 ConversationId = dto.ConversationId,
                 SenderId = senderId,
                 IsDeliverySuppressed = relationship.Incoming,
@@ -109,6 +111,7 @@ public class ChatService : IChatService
                 if (previous.IsDeletedForEveryone)
                     throw new ArgumentException("This message was deleted and cannot be sent again.");
                 if (previous.ConversationId != dto.ConversationId ||
+                    previous.ReplyToMessageId != dto.ReplyToMessageId ||
                     _fields.Text(previous) != text ||
                     previous.Latitude != location?.Latitude ||
                     previous.Longitude != location?.Longitude ||
@@ -125,6 +128,8 @@ public class ChatService : IChatService
                 return await MapAsync(previous, conversation);
             }
         }
+
+        await ValidateReplyAsync(dto, senderId);
 
         if (ids.Count > 0 && !limits.Enabled)
         {
@@ -173,6 +178,7 @@ public class ChatService : IChatService
 
         var message = new Message
         {
+            ReplyToMessageId = dto.ReplyToMessageId,
             Latitude = location?.Latitude,
             Longitude = location?.Longitude,
             ConversationId = dto.ConversationId,
@@ -282,7 +288,11 @@ public class ChatService : IChatService
         Message message, Conversation conversation)
     {
         var sender = await _context.Users.AsNoTracking().SingleAsync(u => u.Id == message.SenderId);
-        return await MapLoadedAsync(message, conversation.UserAId == message.SenderId ? conversation.UserBId : conversation.UserAId, _fields.UserName(sender));
+        var dto = await MapLoadedAsync(message,
+            conversation.UserAId == message.SenderId ? conversation.UserBId : conversation.UserAId,
+            _fields.UserName(sender));
+        await AddReplyPreviewsAsync([dto], message.SenderId);
+        return dto;
     }
 
     private async Task<MessageDto> MapLoadedAsync(Message message, Guid receiverId, string senderName, bool includeMedia = true)
@@ -311,6 +321,7 @@ public class ChatService : IChatService
         SenderName = senderName,
         ReceiverId = receiverId,
         Text = _fields.Text(message),
+        ReplyToMessageId = message.ReplyToMessageId,
         Location = message.Latitude.HasValue && message.Longitude.HasValue
             ? new LocationDto { Latitude = message.Latitude, Longitude = message.Longitude } : null,
         Type = (int)message.Type,
@@ -447,6 +458,8 @@ public class ChatService : IChatService
             messages.Add(await MapLoadedAsync(row,
                 row.SenderId == conversation.UserAId ? conversation.UserBId : conversation.UserAId,
                 _fields.UserName(row.Sender), IncludeMedia(row, settings)));
+
+        await AddReplyPreviewsAsync(messages, userId);
 
         // Return messages in chronological order
         messages.Reverse();
@@ -611,6 +624,8 @@ public class ChatService : IChatService
             messages.Add(await MapLoadedAsync(row, recipientId, _fields.UserName(row.Sender),
                 IncludeMedia(row, settings.GetValueOrDefault(row.ConversationId))));
 
+        await AddReplyPreviewsAsync(messages, recipientId);
+
         // SQL Server does not preserve DateTime.Kind.
         foreach (var message in messages)
         {
@@ -636,6 +651,54 @@ public class ChatService : IChatService
         }
 
         return messages;
+    }
+
+    private async Task ValidateReplyAsync(SendMessageDto dto, Guid senderId)
+    {
+        if (dto.ReplyToMessageId is int id &&
+            !await _context.VisibleMessages(senderId).AnyAsync(m =>
+                m.Id == id && m.ConversationId == dto.ConversationId && !m.IsDeletedForEveryone))
+            throw new ArgumentException("Message unavailable.");
+    }
+
+    public async Task AddReplyPreviewsAsync(IReadOnlyList<MessageDto> messages, Guid viewer)
+    {
+        var replies = messages.Where(m => m.ReplyToMessageId.HasValue).ToList();
+        if (replies.Count == 0) return;
+
+        var ids = replies.Select(m => m.ReplyToMessageId!.Value).Distinct().ToArray();
+        var originals = await _context.VisibleMessages(viewer).AsNoTracking()
+            .Where(m => ids.Contains(m.Id)).Include(m => m.Sender)
+            .ToDictionaryAsync(m => m.Id);
+        var conversations = replies.Select(m => m.ConversationId).Distinct().ToArray();
+        var settings = await _context.UserConversationSettings.AsNoTracking()
+            .Where(s => s.UserId == viewer && conversations.Contains(s.ConversationId))
+            .ToDictionaryAsync(s => s.ConversationId);
+
+        foreach (var reply in replies)
+        {
+            if (!originals.TryGetValue(reply.ReplyToMessageId!.Value, out var original) ||
+                original.ConversationId != reply.ConversationId)
+            {
+                reply.ReplyPreview = new(null, null, "Message unavailable", null);
+                continue;
+            }
+            if (original.IsDeletedForEveryone)
+            {
+                reply.ReplyPreview = new(null, null, "This message was deleted", null,
+                    DateTime.SpecifyKind(original.SentAt, DateTimeKind.Utc));
+                continue;
+            }
+
+            var text = _fields.Text(original);
+            var kind = original.Type == MessageType.Location ? "Location" :
+                !IncludeMedia(original, settings.GetValueOrDefault(original.ConversationId)) ? null :
+                original.Type == MessageType.Image ? "Image" :
+                original.Type is MessageType.Document or MessageType.Mixed ? "Document" : null;
+            reply.ReplyPreview = new(original.SenderId, _fields.UserName(original.Sender),
+                text.Length > 120 ? text[..120] + "…" : text, kind,
+                DateTime.SpecifyKind(original.SentAt, DateTimeKind.Utc));
+        }
     }
 
     private static bool IncludeMedia(Message message, UserConversationSettings? settings) =>
