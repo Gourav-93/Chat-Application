@@ -5,6 +5,9 @@ using Chat.Infrastructure.Data;
 using Chat.Infrastructure.Services;
 using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Infrastructure;
+using Microsoft.EntityFrameworkCore.Migrations;
+using Microsoft.EntityFrameworkCore.Migrations.Operations;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Options;
 
@@ -51,6 +54,22 @@ Check(MatchesTarget(expand, inherited), "Environment connection was ignored.");
 Check(final.Model.FindEntityType(typeof(Message))!.FindProperty(nameof(Message.Text)) == null &&
     expand.Model.FindEntityType(typeof(Message))!.FindProperty(nameof(Message.Text)) != null, "Phase models collided.");
 Check(!final.Database.HasPendingModelChanges(), "Final model differs from snapshot.");
+
+const string replyMigrationId = "20261201093000_AddMessageReply";
+var migrations = final.GetService<IMigrationsAssembly>();
+Check(migrations.Migrations.ContainsKey(replyMigrationId), "Reply migration is missing.");
+var replyMigration = migrations.CreateMigration(migrations.Migrations[replyMigrationId], final.Database.ProviderName!);
+Check(replyMigration.UpOperations is [
+    AddColumnOperation { Table: "Messages", Name: "ReplyToMessageId", IsNullable: true, ColumnType: "int" },
+    CreateIndexOperation { Table: "Messages", Columns: ["ReplyToMessageId"] },
+    AddForeignKeyOperation { Table: "Messages", Columns: ["ReplyToMessageId"], PrincipalTable: "Messages",
+        PrincipalColumns: ["Id"], OnDelete: ReferentialAction.NoAction }
+], "Reply migration must only add a nullable indexed self-reference without cascade delete.");
+var replyFk = final.Model.FindEntityType(typeof(Message))!.GetForeignKeys()
+    .Single(fk => fk.Properties.Select(property => property.Name).SequenceEqual([nameof(Message.ReplyToMessageId)]));
+Check(!replyFk.IsRequired && replyFk.PrincipalEntityType.ClrType == typeof(Message) &&
+    replyFk.DeleteBehavior == DeleteBehavior.NoAction, "Reply foreign key differs from the migration.");
+Console.WriteLine("Reply migration metadata checks passed (offline).");
 Environment.SetEnvironmentVariable("DataProtection__LegacyColumnsPresent", "true");
 using var configured = factory.CreateDbContext([]);
 Check(configured.LegacyColumnsPresent, "Tooling ignored the configured expansion phase.");

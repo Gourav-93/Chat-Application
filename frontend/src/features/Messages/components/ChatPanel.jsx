@@ -10,12 +10,14 @@
 
 import { Fragment, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal, flushSync } from "react-dom";
-import { ArrowLeft, Check, CheckCheck, ChevronDown, LoaderCircle, MessageCircleMore, Pencil, Trash2, UserRound } from "lucide-react";
+import { ArrowLeft, Check, CheckCheck, ChevronDown, LoaderCircle, MessageCircleMore, Pencil, Reply, Trash2, UserRound } from "lucide-react";
 import { ThemeContext } from "../../../app/ThemeContext";
 import emojiRegex from "emoji-regex";
 import { getDisplayName } from "../../../shared/lib/displayIdentity";
 import ContactInfoPanel from "./ContactInfoPanel";
 import MessageComposer from "./MessageComposer";
+import ReplyQuote from "./ReplyQuote";
+import { previewFromMessage } from "./replyPreview";
 import MessageAttachments from "./MessageAttachments";
 import MessageLocation from "./MessageLocation";
 import { ChatActions } from "../../Conversations/Components/ConversationList";
@@ -97,6 +99,9 @@ export default function ChatPanel({
   const [messageMenu, setMessageMenu] = useState(null);
   const [contactInfoKey, setContactInfoKey] = useState(null);
   const messageMenuRef = useRef(null);
+  const [replySelection, setReplySelection] = useState(null);
+  const [replyNotice, setReplyNotice] = useState(null);
+  const replyRetryRef = useRef(null);
   const [deleteDialog, setDeleteDialog] = useState(null);
   const [deleteBusy, setDeleteBusy] = useState(false);
   const deleteRequestRef = useRef(false);
@@ -458,20 +463,44 @@ export default function ChatPanel({
     headingRef.current?.focus({ preventScroll: true });
   };
 
-  const jumpToMessage = (id) => {
+  const jumpToMessage = (id, highlight = false) => {
     if (!window.matchMedia?.("(min-width: 1100px)").matches) {
       flushSync(() => setContactInfoKey(null));
     }
     const viewport = viewportRef.current;
     const target = Array.from(viewport?.querySelectorAll("[data-message-id]") ?? [])
       .find((node) => node.dataset.messageId === String(id));
-    if (!target) {
-      return;
-    }
+    if (!target) return false;
     target.scrollIntoView?.({ block: "center" });
     target.focus({ preventScroll: true });
     scrollTopRef.current = Math.max(0, viewport.scrollTop);
     followBottomRef.current = false;
+    if (highlight) {
+      target.animate?.([
+        { backgroundColor: "rgb(59 130 246 / 0.27)" },
+        { backgroundColor: "transparent" },
+      ], { duration: 1400 });
+    }
+    return true;
+  };
+
+  const reply = replySelection?.selectionKey === selectionKey && !session.requiresSignIn ? replySelection : null;
+  if (replySelection && !reply) setReplySelection(null);
+  const replyOriginal = reply && messages.find((message) => message.id === reply.id);
+  const sendReply = async (attachmentIds, operationId, caption, location) => {
+    if (!reply) return onSend(attachmentIds, operationId, caption, location);
+    if (!operationId) {
+      const previous = replyRetryRef.current;
+      operationId = previous?.reply === reply && previous.draft === draft
+        ? previous.operationId : crypto.randomUUID();
+      replyRetryRef.current = { reply, draft, operationId };
+    }
+    const sent = await onSend(attachmentIds, operationId, caption, location, reply.id);
+    if (sent) {
+      replyRetryRef.current = null;
+      setReplySelection((current) => current === reply ? null : current);
+    }
+    return sent;
   };
 
   return (
@@ -641,7 +670,7 @@ export default function ChatPanel({
           {messages.map((message, index) => {
             const own = Boolean(history.userId) &&
               message.senderId.toLowerCase() === String(history.userId).toLowerCase();
-            const emojiOnly = emojiOnlyByMessage[index];
+            const emojiOnly = !message.replyToMessageId && emojiOnlyByMessage[index];
             const attachmentBatch = message.attachments?.length > 1;
             const groupedImages = !message.location && message.attachments?.length > 0 &&
               message.attachments.every(attachment => attachment.contentType?.startsWith("image/"));
@@ -681,6 +710,15 @@ export default function ChatPanel({
                             "rounded-bl-md border border-slate-200 bg-white text-slate-900"))}>
                       <div className={compactMedia ? "min-w-0 overflow-hidden rounded-xl" : "min-w-0 flex-1"}>
                         <span className="sr-only">{own ? "You" : displayName}: </span>
+                        {!message.isDeletedForEveryone && message.replyToMessageId && (
+                          <div className={compactMedia ? "p-2" : "mb-1"}>
+                            <ReplyQuote preview={message.replyPreview} userId={session.userId}
+                              onJump={message.replyPreview?.senderId ? () => {
+                                setReplyNotice(jumpToMessage(message.replyToMessageId, true) ? null : message.id);
+                              } : undefined} />
+                            {replyNotice === message.id && <span role="status" className="text-xs">Message unavailable</span>}
+                          </div>
+                        )}
                         <MessageAttachments attachments={message.attachments} groupedImages={groupedImages} imageBorder={imageBorder} messageLayout />
                         <MessageLocation location={message.location} embedded={locationOnly} />
                         {/* Keep long captions within the intrinsic width of the image frame. */}
@@ -749,7 +787,8 @@ export default function ChatPanel({
       </div> : <MessageComposer key={conversation.conversationId} conversationId={conversation.conversationId}
         value={activeEdit ? editText : draft}
         onChange={activeEdit ? (text) => { setEditText(text); setEditError(""); } : onDraftChange}
-        onSend={onSend} editing={activeEdit} onSaveEdit={saveEdit} onCancelEdit={cancelEdit}
+        onSend={sendReply} reply={reply} replyPreview={replyOriginal && previewFromMessage(replyOriginal)}
+        onCancelReply={() => setReplySelection(null)} userId={session.userId} editing={activeEdit} onSaveEdit={saveEdit} onCancelEdit={cancelEdit}
         onTypingInput={onTypingInput} stopTyping={stopTyping}
         pending={activeEdit ? editBusy : Boolean(session.sending?.pending)}
         disabled={blocks?.loading || blocks?.busy || session.status !== "connected" || session.requiresSignIn || busy || Boolean(history.error)}
@@ -759,6 +798,16 @@ export default function ChatPanel({
         <div ref={messageMenuRef} role="menu" aria-labelledby={`message-menu-trigger-${messageMenu.id}`}
           style={{ left: messageMenu.left, top: messageMenu.top, maxHeight: messageMenu.maxHeight }}
           className={`fixed z-[100] w-48 max-w-[calc(100vw-1rem)] overflow-y-auto rounded-xl border p-1 shadow-xl transition-[opacity,transform] duration-150 ease-out motion-reduce:transition-none ${messageMenu.visible ? "scale-100 opacity-100" : "scale-95 opacity-0"} ${isDark ? "border-[#293854] bg-[#111d31] text-slate-200" : "border-slate-200 bg-white text-slate-700"}`}>
+          {menuMessage && messages.some((message) => message.id === menuMessage.id && !message.isDeletedForEveryone) &&
+            !blocked && !activeEdit && !session.sending?.pending &&
+            session.status === "connected" && !session.requiresSignIn && <button type="button" role="menuitem"
+              onClick={() => {
+                setMessageMenu(null);
+                setReplySelection({ id: menuMessage.id, selectionKey });
+              }}
+              className="flex min-h-10 w-full items-center gap-2 rounded-lg px-3 text-left text-sm hover:bg-slate-500/10 focus-visible:outline-2 focus-visible:outline-blue-500">
+              <Reply size={15} aria-hidden="true" /> Reply
+            </button>}
           {canEditMenuMessage && <button type="button" role="menuitem"
             onClick={() => { setMessageMenu(null); beginEdit(menuMessage); }}
             className="flex min-h-10 w-full items-center gap-2 rounded-lg px-3 text-left text-sm hover:bg-slate-500/10 focus-visible:outline-2 focus-visible:outline-blue-500">

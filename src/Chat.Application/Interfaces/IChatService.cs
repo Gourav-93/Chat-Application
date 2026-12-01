@@ -9,6 +9,8 @@ public interface IChatService
         SendMessageDto dto,
         Guid senderId);
 
+    Task AddReplyPreviewsAsync(IReadOnlyList<MessageDto> messages, Guid viewer);
+
     Task<MessageDto> EditMessageAsync(int messageId, string? text, Guid senderId);
 
     Task<MessageDto> DeleteMessageForEveryoneAsync(int messageId, Guid senderId);

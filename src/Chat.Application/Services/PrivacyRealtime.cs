@@ -11,7 +11,7 @@ public sealed record MessageDeletionEvent(int MessageId, int ConversationId);
 
 public sealed class PrivacyRealtime(PrivacyAccessStore access, PrivacyService privacy,
     ActiveSessionValidator sessions, IHubContext<ChatHub> hub, ChatDbContext db,
-    IUserBlockService blocks, IUserPairLock pairLock)
+    IUserBlockService blocks, IUserPairLock pairLock, IChatService chat)
 {
     public async Task<bool> CanSeePresenceAsync(Guid viewerId, Guid targetId) =>
         !(await blocks.GetRelationshipAsync(viewerId, targetId)).Incoming;
@@ -27,6 +27,7 @@ public sealed class PrivacyRealtime(PrivacyAccessStore access, PrivacyService pr
 
     private async Task SendCoreAsync(Guid userId, int conversationId, string eventName, object payload, bool gateAlreadyHeld)
     {
+        using var lease = gateAlreadyHeld ? null : await access.EnterAsync(userId);
         // Central guard covers normal events and locked-chat delivery tokens, including
         // idempotent send retries after unblock. Never trust a public DTO for visibility.
         if (eventName is "ReceiveMessage" or "MessageEdited" && payload is MessageDto incoming)
@@ -46,13 +47,13 @@ public sealed class PrivacyRealtime(PrivacyAccessStore access, PrivacyService pr
                 ReceiverId = incoming.ReceiverId, Text = incoming.Text,
                 Type = incoming.Type, Location = incoming.Location, SentAt = incoming.SentAt,
                 DeliveredAt = incoming.DeliveredAt, ReadAt = incoming.ReadAt,
+                ReplyToMessageId = incoming.ReplyToMessageId,
                 EditedAt = incoming.EditedAt
             };
         }
         if (eventName == "MessageDeletedForEveryone" && payload is MessageDeletionEvent deletion &&
             !await db.VisibleMessages(userId).AsNoTracking().AnyAsync(m => m.Id == deletion.MessageId &&
                 m.ConversationId == conversationId)) return;
-        using var lease = gateAlreadyHeld ? null : await access.EnterAsync(userId);
         // Take privacy before pair locks everywhere. Never hold a sender privacy
         // gate or a pair lock while waiting for the recipient's privacy gate.
         var presenceEvent = eventName is "UserOnline" or "UserOffline";
@@ -72,6 +73,7 @@ public sealed class PrivacyRealtime(PrivacyAccessStore access, PrivacyService pr
                 payload = new UserStatusDto { UserId = otherId, IsOnline = null, LastSeenAt = null };
             }
         }
+        MessageDto? viewerMessage = null;
         foreach (var (connectionId, peer) in access.Peers(userId))
         {
             if (!await sessions.IsActiveAsync(peer.Principal)) continue;
@@ -86,7 +88,12 @@ public sealed class PrivacyRealtime(PrivacyAccessStore access, PrivacyService pr
                 }
                 continue;
             }
-            await hub.Clients.Client(connectionId).SendAsync(eventName, payload);
+            if (viewerMessage is null && payload is MessageDto reply && reply.ReplyToMessageId.HasValue)
+            {
+                viewerMessage = reply.CopyForViewer();
+                await chat.AddReplyPreviewsAsync([viewerMessage], userId);
+            }
+            await hub.Clients.Client(connectionId).SendAsync(eventName, viewerMessage ?? payload);
         }
         if (typingTransaction is not null) await typingTransaction.CommitAsync();
     }

@@ -13,6 +13,8 @@ public class Message
     public ICollection<MessageAttachment> Attachments {get;set;}=new List<MessageAttachment>();
     public int Id { get; set; } // Primary key
 
+    public int? ReplyToMessageId { get; set; }
+
     public int ConversationId { get; set; } // Foreign key referencing the conversation to which the message belongs
 
     public Guid SenderId { get; set; } // Foreign key referencing the user who sent the message
