@@ -69,6 +69,7 @@ import useChatSession from "../../Messages/hooks/useChatSession";
 import useConversationActivity from "../../Messages/hooks/useConversationActivity";
 import useUserBlocks from "../Hooks/useUserBlocks";
 import UserBlockingDialog from "../Components/UserBlockingDialog";
+import useContactNames from "../Hooks/useContactNames";
 
 const isGatewayFailure = (status) =>
   status === 502 || status === 503 || status === 504;
@@ -484,6 +485,7 @@ function ChatDashboard({
 
   // Messaging and history share exactly one session-owned transport.
   const session = useChatSession();
+  const { getContactName, saveContactName } = useContactNames(session.userId);
   const blocks = useUserBlocks(session.userId, selection.conversation?.otherUserId, session.blockRevision, session.status);
   const { owner, failure, status, requiresSignIn } = session;
   useLayoutEffect(() => {
@@ -1190,6 +1192,7 @@ const activity = useConversationActivity(
           )}
         <ConversationList
           key={section}
+          getContactName={getContactName}
           section={section}
           sections={sections}
           onSectionOpen={openSection}
@@ -1216,6 +1219,8 @@ const activity = useConversationActivity(
         />
       ) : selection.conversation ? (
         <ChatPanel selection={selection} history={history} onBack={handleBack}
+          contactName={getContactName(selection.conversation.otherUserId)}
+          onSaveContactName={saveContactName}
           blocks={blocks}
           onConversationAction={conversationAction}
           actionBusy={actionBusy}

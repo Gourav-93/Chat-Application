@@ -47,6 +47,7 @@ import { getDisplayName } from "../../../shared/lib/displayIdentity";
 // while remaining inside the dashboard's privacy-activity boundary.
 export function ChatActions({
   conversation,
+  contactName,
   onAction,
   onClose,
   onBlock,
@@ -140,7 +141,7 @@ export function ChatActions({
         aria-label={
           pending
             ? "Updating chat"
-            : `Actions for ${getDisplayName(conversation.otherUserName, conversation.otherUserMobileNumber)}`
+            : `Actions for ${contactName || getDisplayName(conversation.otherUserName, conversation.otherUserMobileNumber)}`
         }
         aria-busy={pending}
         disabled={actionBusy}
@@ -282,6 +283,7 @@ function formatTimestamp(value) {
 
 export default function ConversationList({
   onSelect,
+  getContactName,
   selectedConversationId,
   onConversationsLoaded,
   focusRequest,
@@ -380,6 +382,7 @@ export default function ConversationList({
   const searchQuery = query.trim().toLocaleLowerCase();
   const filtered = conversations.filter(
     (conversation) =>
+      getContactName?.(conversation.otherUserId)?.toLocaleLowerCase().includes(searchQuery) ||
       conversation.otherUserName.toLocaleLowerCase().includes(searchQuery) ||
       (conversation.otherUserMobileNumber ?? "")
         .toLocaleLowerCase()
@@ -463,7 +466,8 @@ export default function ConversationList({
     content = (
       <ul aria-label="Conversations" className="px-2 pb-3">
         {filtered.map((conversation) => {
-          const displayName = getDisplayName(
+          const contactName = getContactName?.(conversation.otherUserId);
+          const displayName = contactName || getDisplayName(
             conversation.otherUserName,
             conversation.otherUserMobileNumber,
           );
@@ -562,6 +566,7 @@ export default function ConversationList({
               </button>
               <ChatActions
                 conversation={conversation}
+                contactName={contactName}
                 onAction={onAction}
                 actionBusy={actionBusy || backendUnavailable}
                 pendingConversationId={pendingConversationId}

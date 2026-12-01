@@ -9,11 +9,12 @@
  */
 
 import { Fragment, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { createPortal } from "react-dom";
+import { createPortal, flushSync } from "react-dom";
 import { ArrowLeft, Check, CheckCheck, ChevronDown, LoaderCircle, MessageCircleMore, Pencil, Trash2, UserRound } from "lucide-react";
 import { ThemeContext } from "../../../app/ThemeContext";
 import emojiRegex from "emoji-regex";
 import { getDisplayName } from "../../../shared/lib/displayIdentity";
+import ContactInfoPanel from "./ContactInfoPanel";
 import MessageComposer from "./MessageComposer";
 import MessageAttachments from "./MessageAttachments";
 import MessageLocation from "./MessageLocation";
@@ -73,11 +74,12 @@ export default function ChatPanel({
   onTypingInput, stopTyping, isTyping = false,
   onConversationAction,
   actionBusy = false, pendingConversationId,
-  blocks,
+  blocks, contactName, onSaveContactName,
 }) {
   const theme = useContext(ThemeContext);
   const isDark = theme?.isDark ?? true;
   const headingId = useId();
+  const contactInfoId = useId();
   const headingRef = useRef(null);
   const viewportRef = useRef(null);
   const anchorRef = useRef(null);
@@ -93,6 +95,7 @@ export default function ChatPanel({
   const [editError, setEditError] = useState("");
   const [editBusy, setEditBusy] = useState(false);
   const [messageMenu, setMessageMenu] = useState(null);
+  const [contactInfoKey, setContactInfoKey] = useState(null);
   const messageMenuRef = useRef(null);
   const [deleteDialog, setDeleteDialog] = useState(null);
   const [deleteBusy, setDeleteBusy] = useState(false);
@@ -127,7 +130,8 @@ export default function ChatPanel({
   const selectionKey = conversation
     ? conversation.conversationId + ":" + (selection.generation ?? 0)
     : null;
-  const displayName = getDisplayName(conversation?.otherUserName);
+  const displayName = contactName || getDisplayName(conversation?.otherUserName);
+  const contactInfoOpen = Boolean(selectionKey && contactInfoKey === selectionKey);
   const messages = history.messages;
   const emojiOnlyByMessage = useMemo(() => messages.map(({ text, attachments, location }) =>
     !location && !attachments?.length && isEmojiOnly(text ?? ""),
@@ -380,7 +384,7 @@ export default function ChatPanel({
         : viewport;
       (target || viewport).focus({ preventScroll: true });
     }
-  }, [messages, history.error, history.requiresSignIn, history.userId, busy, selectionKey]);
+  }, [messages, history.error, history.requiresSignIn, history.userId, busy, selectionKey, contactInfoOpen]);
 
   const captureScrollAnchor = (viewport) => {
     const bounds = viewport.getBoundingClientRect();
@@ -448,10 +452,34 @@ export default function ChatPanel({
 
   if (!conversation) return null;
 
+  const closeContactInfo = () => {
+    // Restore focus before opening another action dialog, including on narrow screens.
+    flushSync(() => setContactInfoKey(null));
+    headingRef.current?.focus({ preventScroll: true });
+  };
+
+  const jumpToMessage = (id) => {
+    if (!window.matchMedia?.("(min-width: 1100px)").matches) {
+      flushSync(() => setContactInfoKey(null));
+    }
+    const viewport = viewportRef.current;
+    const target = Array.from(viewport?.querySelectorAll("[data-message-id]") ?? [])
+      .find((node) => node.dataset.messageId === String(id));
+    if (!target) {
+      return;
+    }
+    target.scrollIntoView?.({ block: "center" });
+    target.focus({ preventScroll: true });
+    scrollTopRef.current = Math.max(0, viewport.scrollTop);
+    followBottomRef.current = false;
+  };
+
   return (
+    <div className="relative flex min-h-0 min-w-0 flex-1">
     <section
       aria-labelledby={headingId}
       className={"flex h-full min-h-0 min-w-0 flex-1 flex-col " +
+        (contactInfoOpen ? "invisible min-[1100px]:visible " : "") +
         (isDark ? "bg-[#080e1c] text-white" : "bg-slate-50 text-slate-900")}
     >
       <header
@@ -471,35 +499,26 @@ export default function ChatPanel({
             <ArrowLeft size={21} aria-hidden="true" />
           </button>
         )}
-        <span
-          aria-hidden="true"
-          className={"flex size-11 shrink-0 items-center justify-center rounded-full " +
-            (isDark
-              ? "bg-blue-600/20 text-blue-200"
-              : "bg-blue-50 text-blue-700")}
-        >
-          <UserRound size={22} />
-        </span>
-        <div className="min-w-0 flex-1">
-          <h2
-            id={headingId}
-            ref={headingRef}
-            tabIndex={-1}
-            title={displayName}
-            className="flex min-w-0 items-baseline gap-1.5 rounded text-base font-semibold focus-visible:outline-2 focus-visible:outline-blue-500"
-          >
-            <span className="min-w-0 truncate">{displayName}</span>
-          </h2>
-          <p role="status" title={recipientActivity ?? undefined}
-            className={"mt-0.5 min-h-4 text-xs [overflow-wrap:anywhere] md:truncate " +
-              (recipientActivity === "Online"
-                ? isDark ? "text-blue-300" : "text-blue-600"
-                : muted)}>
-            {recipientActivity}
-          </p>
+        <div className="relative flex min-w-0 flex-1 items-center gap-2 rounded-xl sm:gap-3">
+          <button ref={headingRef} type="button" aria-expanded={contactInfoOpen} aria-controls={contactInfoOpen ? contactInfoId : undefined}
+            aria-label={`Contact info for ${displayName}`} onClick={() => contactInfoOpen ? closeContactInfo() : setContactInfoKey(selectionKey)}
+            className="absolute inset-0 rounded-xl focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-500" />
+          <span aria-hidden="true"
+            className={"pointer-events-none z-10 flex size-11 shrink-0 items-center justify-center rounded-full " +
+              (isDark ? "bg-blue-600/20 text-blue-200" : "bg-blue-50 text-blue-700")}>
+            <UserRound size={22} />
+          </span>
+          <div className="pointer-events-none z-10 min-w-0 flex-1">
+            <h2 id={headingId} className="truncate text-base font-semibold">{displayName}</h2>
+            <p role="status"
+              className={"mt-0.5 min-h-4 text-xs [overflow-wrap:anywhere] md:truncate " +
+                (recipientActivity === "Online" ? isDark ? "text-blue-300" : "text-blue-600" : muted)}>
+              {recipientActivity}
+            </p>
+          </div>
         </div>
         {typeof onBack === "function" && (
-          <ChatActions key={selectionKey} onClose={onBack} conversation={conversation} onAction={onConversationAction} actionBusy={actionBusy} pendingConversationId={pendingConversationId}
+          <ChatActions key={selectionKey} onClose={onBack} conversation={conversation} contactName={contactName} onAction={onConversationAction} actionBusy={actionBusy} pendingConversationId={pendingConversationId}
             isBlocked={blocked} blockBusy={blocks?.busy || blocks?.loading}
             onBlock={() => blocked ? blocks.setBlocked(conversation, false) : onConversationAction("block", conversation)} />
         )}
@@ -647,8 +666,8 @@ export default function ChatPanel({
                     </time>
                   </li>
                 )}
-                <li data-message-id={message.id}
-                  className={"group flex " + (own ? "justify-end" : "justify-start")}>
+                <li data-message-id={message.id} tabIndex={-1}
+                  className={"group flex rounded-lg focus-visible:outline-2 focus-visible:outline-blue-500 " + (own ? "justify-end" : "justify-start")}>
                   <div className={"min-w-0 " + (locationOnly ? "w-72 " : "") + (compactMedia
                     ? "max-w-[min(90%,24rem)] sm:max-w-[min(80%,24rem)] lg:max-w-[min(70%,24rem)]"
                     : "max-w-[90%] sm:max-w-[80%] lg:max-w-[70%]")}>
@@ -774,5 +793,15 @@ export default function ChatPanel({
         </div>
       </div>}
     </section>
+    {contactInfoOpen && (
+      <ContactInfoPanel key={selectionKey} id={contactInfoId} conversation={conversation} displayName={displayName}
+        contactName={contactName} onSaveContactName={onSaveContactName} history={history} isDark={isDark}
+        actionBusy={actionBusy} blocked={blocked} blockBusy={blocks?.busy || blocks?.loading} blockError={blocks?.error}
+        onAction={onConversationAction && ((action) => onConversationAction(action, conversation))}
+        onUnblock={() => blocks?.setBlocked(conversation, false)} onBack={onBack}
+        onLoadOlder={() => { if (viewportRef.current) requestOlder(viewportRef.current); }}
+        onRetryHistory={handleRetry} onJumpToMessage={jumpToMessage} onClose={closeContactInfo} />
+    )}
+    </div>
   );
 }
