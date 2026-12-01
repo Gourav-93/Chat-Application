@@ -6,6 +6,7 @@
 import api from "../../../shared/lib/api";
 import { clearPrivacy, getPrivacyToken } from "../../../shared/lib/privacyAccess";
 import { signalRHubUrl } from "../../../shared/lib/config.js";
+import { pendingAttachmentsUnavailable } from "./attachmentService";
 import {
   HubConnectionBuilder,
   HubConnectionState,
@@ -927,6 +928,12 @@ export function createMessageHistoryService(
         if (record.retired || current !== record)
           throw new Error("Connection changed.");
       } catch (error) {
+        // A specific server rejection means the guarded attachment claim did not commit.
+        if (attachmentIds.length && error?.message?.endsWith(`HubException: ${pendingAttachmentsUnavailable}`)) {
+          throw Object.assign(new Error("Pending files expired or became unavailable. Send again to upload them."), {
+            code: pendingAttachmentsUnavailable,
+          });
+        }
         // Saving can precede a lost response. Never resend automatically.
         throw new Error(
           "Send could not be confirmed. Your draft is kept. Check message history before sending it again.",

@@ -21,3 +21,9 @@ export async function getAttachmentCapabilities(signal) {
   const { data } = await api.get("/attachments/capabilities", { signal });
   return data;
 }
+
+export async function cancelPendingAttachment(id) {
+  await api.delete(`/attachments/${encodeURIComponent(id)}`);
+}
+
+export const pendingAttachmentsUnavailable = "pending_attachments_unavailable";

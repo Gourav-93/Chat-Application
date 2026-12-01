@@ -8,6 +8,7 @@ import { useCallback, useContext, useEffect, useRef, useState, useSyncExternalSt
 import { getPrivacySnapshot, subscribePrivacy } from "../../../shared/lib/privacyAccess";
 import { AuthContext } from "../../../app/AuthContext";
 import { createMessageHistoryService, mergeMessageContent, mergeMessageReceipts } from "../services/MessageHistoryService";
+import { pendingAttachmentsUnavailable } from "../services/attachmentService";
 
 const EMPTY_MESSAGES = new Map();
 const INITIAL_RECONNECT_DELAY = 1000;
@@ -409,8 +410,10 @@ export default function useChatSession() {
       return true;
     } catch (error) {
       if (sendRef.current === operation) {
+        const rejectedPending = error.code === pendingAttachmentsUnavailable;
         setSending({ ...operation, pending: false,
-          error: error.message || "Unable to send. Your draft is kept." });
+          error: rejectedPending ? "" : error.message || "Unable to send. Your draft is kept." });
+        if (rejectedPending) throw error;
       }
       return false;
     } finally {
