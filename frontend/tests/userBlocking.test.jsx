@@ -1,9 +1,10 @@
-import { act, cleanup, fireEvent, render, renderHook, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, renderHook, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import ChatPanel from "../src/features/Messages/components/ChatPanel";
 import UserBlockingDialog from "../src/features/Conversations/Components/UserBlockingDialog";
 import ProfileMenu from "../src/features/Conversations/Components/ProfileMenu";
 import useUserBlocks from "../src/features/Conversations/Hooks/useUserBlocks";
+import useContactNames from "../src/features/Conversations/Hooks/useContactNames";
 import useConversationActivity from "../src/features/Messages/hooks/useConversationActivity";
 import api from "../src/shared/lib/api";
 
@@ -35,6 +36,78 @@ beforeEach(() => {
   HTMLDialogElement.prototype.close = function () { this.open = false; };
 });
 afterEach(cleanup);
+
+describe("chat contact info", () => {
+  it("saves and resets a name for this browser account without applying it to another account", () => {
+    const props = makePanel(makeBlocks());
+    function Panel() {
+      const { getContactName, saveContactName } = useContactNames("contact-test-a");
+      return <ChatPanel {...props} contactName={getContactName("b")} onSaveContactName={saveContactName} />;
+    }
+    const first = render(<Panel />);
+    fireEvent.click(screen.getByRole("button", { name: "Contact info for Contact B" }));
+    fireEvent.click(screen.getByRole("button", { name: "Edit contact" }));
+    fireEvent.change(screen.getByLabelText("Contact name"), { target: { value: "  Personal name  " } });
+    fireEvent.click(screen.getByRole("button", { name: "Save name" }));
+    expect(within(screen.getByRole("complementary", { name: "Contact info" })).getByText("Personal name")).toBeTruthy();
+    first.unmount();
+
+    const other = renderHook(() => useContactNames("contact-test-b"));
+    expect(other.result.current.getContactName("b")).toBeUndefined();
+    render(<Panel />);
+    fireEvent.click(screen.getByRole("button", { name: "Contact info for Personal name" }));
+    fireEvent.click(screen.getByRole("button", { name: "Edit contact" }));
+    fireEvent.change(screen.getByLabelText("Contact name"), { target: { value: "" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save name" }));
+    expect(within(screen.getByRole("complementary", { name: "Contact info" })).getByText("Contact B")).toBeTruthy();
+  });
+
+  it("browses shared history and delegates clear, block and close to the existing chat actions", () => {
+    const props = makePanel(makeBlocks());
+    props.history = { ...props.history, hasMore: true, loadOlder: vi.fn(), messages: [
+      { ...sent, text: "See https://example.com/guide.", attachments: [
+        { id: "doc-1", contentType: "application/pdf", fileName: "Guide.pdf", fileSize: 1024 },
+      ] },
+    ] };
+    render(<ChatPanel {...props} />);
+    const open = () => fireEvent.click(screen.getByRole("button", { name: "Contact info for Contact B" }));
+    const panel = () => within(screen.getByRole("complementary"));
+    const click = (name) => fireEvent.click(panel().getByRole("button", { name }));
+    open();
+    expect(screen.queryByRole("dialog")).toBeNull();
+    click("Media, links and docs");
+    click("Links");
+    expect(panel().getByRole("link", { name: "https://example.com/guide" }).href)
+      .toBe("https://example.com/guide");
+    click("Docs");
+    expect(panel().getByRole("button", { name: "Download Guide.pdf" })).toBeTruthy();
+    click("Load older shared items");
+    expect(props.history.loadOlder).toHaveBeenCalledOnce();
+    click("Back to contact info");
+    click("Clear chat");
+    expect(props.onConversationAction).toHaveBeenCalledWith("clear-messages", contact);
+    expect(screen.queryByRole("complementary")).toBeNull();
+    open();
+    click("Block user");
+    expect(props.onConversationAction).toHaveBeenCalledWith("block", contact);
+    open();
+    click("Close chat");
+    expect(props.onBack).toHaveBeenCalledOnce();
+  });
+
+  it("searches the active chat and focuses the selected message when the panel closes", () => {
+    render(<ChatPanel {...makePanel(makeBlocks())} />);
+    fireEvent.click(screen.getByRole("button", { name: "Contact info for Contact B" }));
+    const panel = within(screen.getByRole("complementary", { name: "Contact info" }));
+    fireEvent.click(panel.getByRole("button", { name: "Search chat" }));
+    const search = screen.getByRole("searchbox", { name: "Search messages" });
+    expect(document.activeElement).toBe(search);
+    fireEvent.change(search, { target: { value: "pErSiStEd" } });
+    fireEvent.click(panel.getByRole("button", { name: "Persisted message" }));
+    expect(screen.queryByRole("complementary")).toBeNull();
+    expect(document.activeElement.dataset.messageId).toBe(String(sent.id));
+  });
+});
 
 describe("conversation blocking controls", () => {
   it("renders no online or last-seen label for a neutral presence snapshot and restores normal presence", () => {

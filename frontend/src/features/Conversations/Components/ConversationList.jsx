@@ -20,14 +20,21 @@ import {
 } from "react";
 import {
   Archive,
+  ArchiveRestore,
   ChevronDown,
   ChevronRight,
   EllipsisVertical,
+  ImageOff,
   LoaderCircle,
   LockKeyhole,
+  LockKeyholeOpen,
   MessageCircleMore,
+  MessageSquareX,
   Search,
+  Trash2,
   UserRound,
+  UserRoundCheck,
+  UserRoundX,
   X,
 } from "lucide-react";
 import { ThemeContext } from "../../../app/ThemeContext";
@@ -40,6 +47,7 @@ import { getDisplayName } from "../../../shared/lib/displayIdentity";
 // while remaining inside the dashboard's privacy-activity boundary.
 export function ChatActions({
   conversation,
+  contactName,
   onAction,
   onClose,
   onBlock,
@@ -107,11 +115,14 @@ export function ChatActions({
     onAction?.(action, conversation);
   };
   const itemClass =
-    "min-h-11 w-full rounded-lg px-3 text-left text-sm hover:bg-slate-500/10 focus-visible:outline-2 focus-visible:outline-blue-500 disabled:opacity-50";
+    "flex min-h-11 w-full items-center gap-3 rounded-lg px-3 py-2 text-left text-sm hover:bg-slate-500/10 focus-visible:outline-2 focus-visible:outline-blue-500 disabled:opacity-50";
+  const ArchiveIcon = conversation.isArchived ? ArchiveRestore : Archive;
+  const LockIcon = conversation.isLocked ? LockKeyholeOpen : LockKeyhole;
+  const BlockIcon = isBlocked ? UserRoundCheck : UserRoundX;
   return (
     <div
       className={
-        listTrigger ? "absolute right-0 bottom-1 shrink-0" : "shrink-0"
+        listTrigger ? "absolute right-1 bottom-1" : "shrink-0"
       }
       onBlur={(event) => {
         if (
@@ -130,11 +141,11 @@ export function ChatActions({
         aria-label={
           pending
             ? "Updating chat"
-            : `Actions for ${getDisplayName(conversation.otherUserName, conversation.otherUserMobileNumber)}`
+            : `Actions for ${contactName || getDisplayName(conversation.otherUserName, conversation.otherUserMobileNumber)}`
         }
         aria-busy={pending}
         disabled={actionBusy}
-        className={`flex size-11 items-center justify-center rounded-xl hover:bg-slate-500/10 focus-visible:outline-2 focus-visible:outline-blue-500 disabled:opacity-50 ${isDark ? "text-slate-400" : "text-slate-500"}`}
+        className={`flex items-center justify-center rounded-xl focus-visible:outline-2 focus-visible:outline-blue-500 disabled:opacity-50 ${listTrigger ? "h-9 w-11" : "size-11 hover:bg-slate-500/10"} ${isDark ? "text-slate-400" : "text-slate-500"}`}
       >
         {pending ? (
           <LoaderCircle
@@ -144,7 +155,7 @@ export function ChatActions({
           />
         ) : (
           <TriggerIcon
-            size={18}
+            size={listTrigger ? 16 : 18}
             className={triggerIconClass}
             aria-hidden="true"
           />
@@ -164,22 +175,28 @@ export function ChatActions({
         }}
         className={`fixed m-0 w-48 overflow-y-auto rounded-xl border p-1 shadow-xl ${isDark ? "border-[#293854] bg-[#111d31] text-slate-200" : "border-slate-200 bg-white text-slate-700"}`}
       >
-        <button
-          type="button"
-          disabled={actionBusy}
-          onClick={() => act("archive")}
-          className={itemClass}
-        >
-          {conversation.isArchived ? "Unarchive chat" : "Archive chat"}
-        </button>
-        <button
-          type="button"
-          disabled={actionBusy}
-          onClick={() => act(conversation.isLocked ? "unlock" : "lock")}
-          className={itemClass}
-        >
-          {conversation.isLocked ? "Remove chat lock" : "Lock chat"}
-        </button>
+        {listTrigger && (
+          <>
+            <button
+              type="button"
+              disabled={actionBusy}
+              onClick={() => act("archive")}
+              className={itemClass}
+            >
+              <ArchiveIcon size={18} className="shrink-0" aria-hidden="true" />
+              {conversation.isArchived ? "Unarchive chat" : "Archive chat"}
+            </button>
+            <button
+              type="button"
+              disabled={actionBusy}
+              onClick={() => act(conversation.isLocked ? "unlock" : "lock")}
+              className={itemClass}
+            >
+              <LockIcon size={18} className="shrink-0" aria-hidden="true" />
+              {conversation.isLocked ? "Remove chat lock" : "Lock chat"}
+            </button>
+          </>
+        )}
         {onBlock && (
           <button
             type="button"
@@ -190,6 +207,7 @@ export function ChatActions({
             }}
             className={itemClass}
           >
+            <BlockIcon size={18} className="shrink-0" aria-hidden="true" />
             {isBlocked ? "Unblock User" : "Block User"}
           </button>
         )}
@@ -199,6 +217,7 @@ export function ChatActions({
           onClick={() => act("clear-messages")}
           className={itemClass}
         >
+          <MessageSquareX size={18} className="shrink-0" aria-hidden="true" />
           Clear messages
         </button>
         <button
@@ -207,6 +226,7 @@ export function ChatActions({
           onClick={() => act("clear-media")}
           className={itemClass}
         >
+          <ImageOff size={18} className="shrink-0" aria-hidden="true" />
           Clear media
         </button>
         <button
@@ -215,6 +235,7 @@ export function ChatActions({
           onClick={() => act("delete-chat")}
           className={itemClass}
         >
+          <Trash2 size={18} className="shrink-0" aria-hidden="true" />
           Delete chat
         </button>
         {onClose && (
@@ -226,6 +247,7 @@ export function ChatActions({
             }}
             className={itemClass}
           >
+            <X size={18} className="shrink-0" aria-hidden="true" />
             Close chat
           </button>
         )}
@@ -261,6 +283,7 @@ function formatTimestamp(value) {
 
 export default function ConversationList({
   onSelect,
+  getContactName,
   selectedConversationId,
   onConversationsLoaded,
   focusRequest,
@@ -359,6 +382,7 @@ export default function ConversationList({
   const searchQuery = query.trim().toLocaleLowerCase();
   const filtered = conversations.filter(
     (conversation) =>
+      getContactName?.(conversation.otherUserId)?.toLocaleLowerCase().includes(searchQuery) ||
       conversation.otherUserName.toLocaleLowerCase().includes(searchQuery) ||
       (conversation.otherUserMobileNumber ?? "")
         .toLocaleLowerCase()
@@ -442,7 +466,8 @@ export default function ConversationList({
     content = (
       <ul aria-label="Conversations" className="px-2 pb-3">
         {filtered.map((conversation) => {
-          const displayName = getDisplayName(
+          const contactName = getContactName?.(conversation.otherUserId);
+          const displayName = contactName || getDisplayName(
             conversation.otherUserName,
             conversation.otherUserMobileNumber,
           );
@@ -468,7 +493,7 @@ export default function ConversationList({
             <li
               key={conversation.conversationId}
               className={
-                "group/conversation-row relative rounded-xl border-b pr-11 transition-colors " +
+                "group/conversation-row relative rounded-xl border-b transition-colors " +
                 (isDark ? "border-[#293854] " : "border-slate-200 ") +
                 rowBackground
               }
@@ -508,13 +533,13 @@ export default function ConversationList({
                       <time
                         dateTime={timestamp.iso}
                         title={timestamp.full}
-                        className={"shrink-0 text-xs " + muted}
+                        className={"shrink-0 whitespace-nowrap text-xs " + muted}
                       >
                         {timestamp.label}
                       </time>
                     )}
                   </span>
-                  <span className="mt-1 flex min-w-0 items-center gap-2">
+                  <span className="mt-1 flex min-w-0 items-center gap-2 pr-10">
                     <span
                       className={
                         "chat-flag-text min-w-0 flex-1 truncate text-sm " +
@@ -541,6 +566,7 @@ export default function ConversationList({
               </button>
               <ChatActions
                 conversation={conversation}
+                contactName={contactName}
                 onAction={onAction}
                 actionBusy={actionBusy || backendUnavailable}
                 pendingConversationId={pendingConversationId}

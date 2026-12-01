@@ -15,6 +15,7 @@ import {
   LogOut,
   RotateCcw,
   UserRound,
+  UserRoundX,
 } from "lucide-react";
 import { AuthContext } from "../../../app/AuthContext";
 import { ThemeContext } from "../../../app/ThemeContext";
@@ -141,8 +142,24 @@ export default function ProfileMenu({
             )}
           </div>
           <div className="p-2">
-            <button type="button" className="min-h-11 w-full rounded-xl px-3 py-2 text-left text-sm hover:bg-slate-500/10 focus-visible:outline-2 focus-visible:outline-blue-500"
-              onClick={() => { triggerRef.current?.focus(); setIsOpen(false); onBlockedUsers?.(); }}>Blocked users</button>
+            <button
+              type="button"
+              aria-haspopup="dialog"
+              onClick={() => {
+                triggerRef.current?.focus();
+                setIsOpen(false);
+                onBlockedUsers?.();
+              }}
+              className={
+                "flex min-h-11 w-full items-center gap-3 rounded-xl px-3 py-2 text-left text-sm font-medium transition-colors focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-blue-500 " +
+                (isDark
+                  ? "text-slate-200 hover:bg-white/5"
+                  : "text-slate-700 hover:bg-slate-100")
+              }
+            >
+              <UserRoundX size={18} className="shrink-0" aria-hidden="true" />
+              Blocked users
+            </button>
             <button
               ref={pinRef}
               type="button"
