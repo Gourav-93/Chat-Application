@@ -25,8 +25,11 @@ public partial class ChatHub : Hub
         IPresenceService presenceService,
         IConversationService conversationService,
         ActiveSessionValidator activeSessions,
-SessionConnectionManager sessionConnections, PrivacyService privacy, PrivacyAccessStore privacyAccess, PrivacyRealtime privateEvents,
-ILogger<ChatHub> logger)
+        SessionConnectionManager sessionConnections, 
+        PrivacyService privacy, 
+        PrivacyAccessStore privacyAccess, 
+        PrivacyRealtime privateEvents,
+    ILogger<ChatHub> logger)
     {
         _chatService = chatService;
         _presenceService = presenceService;
