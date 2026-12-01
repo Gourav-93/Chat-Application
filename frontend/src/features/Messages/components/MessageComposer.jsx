@@ -24,14 +24,12 @@ import {
   Smile,
   MapPin,
 } from "lucide-react";
-import {
-  getAttachmentCapabilities,
-  uploadAttachment,
-} from "../services/attachmentService";
 import { ThemeContext } from "../../../app/ThemeContext";
 import EmojiPickerPopover from "./EmojiPickerPopover";
 import MessageLocation from "./MessageLocation";
 import useLocationSelection from "../hooks/useLocationSelection";
+import useAttachmentDraft, { documentAccept, imageAccept } from "../hooks/useAttachmentDraft";
+import AttachmentDraftPreview from "./AttachmentDraftPreview";
 import EmojiShortcodeSuggestions from "./EmojiShortcodeSuggestions";
 import {
   findShortcodeToken,
@@ -90,22 +88,21 @@ export default function MessageComposer({
   const emojiTriggerRef = useRef(null);
   const restoringPickerFocusRef = useRef(false);
   const [menuOpen, setMenuOpen] = useState(false);
-  const [selected, setSelected] = useState(null);
-  const [uploading, setUploading] = useState(false);
-  const [attachmentError, setAttachmentError] = useState("");
-  const [capabilities, setCapabilities] = useState(null);
+  const [sendingLocation, setSendingLocation] = useState(false);
+  const [locationSendError, setLocationSendError] = useState("");
+  const attachments = useAttachmentDraft(conversationId, !disabled && !editing);
+  const { capabilities, items, phase, unconfirmed } = attachments;
+  const hasFiles = items.length > 0;
+  const retrySend = unconfirmed || items.some(({ status }) => status === "failed");
   const imageInput = useRef(null);
   const documentInput = useRef(null);
+  const mixedInput = useRef(null);
   const menuRef = useRef(null);
-  const uploadRef = useRef(null);
-  const retryRef = useRef(null);
   const busyRef = useRef(false);
   const locationSelection = useLocationSelection();
   const { location, locating } = locationSelection;
   const locationRetryRef = useRef(null);
   const requestLocation = () => {
-    // Adding location changes an attachment retry's contents; use a new operation.
-    retryRef.current = null;
     setMenuOpen(false);
     closeEmojiPicker();
     stopTyping?.();
@@ -114,18 +111,8 @@ export default function MessageComposer({
   const clearLocation = () => {
     locationSelection.clear();
     locationRetryRef.current = null;
-    retryRef.current = null;
+    setLocationSendError("");
   };
-  useEffect(() => {
-    const controller = new AbortController();
-    getAttachmentCapabilities(controller.signal)
-      .then(setCapabilities)
-      .catch(() => {});
-    return () => {
-      controller.abort();
-      uploadRef.current?.abort();
-    };
-  }, []);
   useEffect(() => {
     if (!menuOpen) return;
     const close = (event) => {
@@ -141,27 +128,16 @@ export default function MessageComposer({
       document.removeEventListener("keydown", escape);
     };
   }, [menuOpen]);
-  const choose = (event, kind) => {
-    const file = event.target.files?.[0];
-    event.target.value = "";
-    if (!file) return;
-    const allowed =
-      kind === "image"
-        ? /\.(jpe?g|png|webp)$/i
-        : /\.(pdf|docx|xlsx|pptx|txt)$/i;
-    const max =
-      kind === "image"
-        ? capabilities?.maxImageBytes
-        : capabilities?.maxDocumentBytes;
-    if (!allowed.test(file.name) || !file.size || file.size > max) {
-      setAttachmentError("Unsupported file or file exceeds the allowed size.");
-      return;
-    }
-    retryRef.current = null;
-    setSelected(file); setAttachmentError("");
-    locationRetryRef.current = null;
+  const choose = (event) => {
+    const files = Array.from(event.currentTarget.files ?? []);
+    event.currentTarget.value = "";
+    if (disabled || editing || busyRef.current || !files.length) return;
+    attachments.add(files);
   };
-  const busy = pending || uploading || locating;
+  const submitting = sendingLocation || Boolean(phase);
+  const busy = pending || submitting || locating;
+  const canAddFiles = capabilities?.enabled && !disabled && !busy && !editing && !unconfirmed;
+  const captionLocked = unconfirmed && !editing;
   // Clearing the controlled draft programmatically must also stop typing.
   useEffect(() => {
     if (!value.trim()) stopTyping?.();
@@ -230,7 +206,7 @@ export default function MessageComposer({
   };
 
   const activeToken =
-    shortcode?.text === value && !emojiOpen && !menuOpen && !uploading
+    shortcode?.text === value && !emojiOpen && !menuOpen && !submitting && !captionLocked
       ? shortcode.token
       : null;
   const query = activeToken?.query;
@@ -483,13 +459,13 @@ export default function MessageComposer({
       }
       return;
     }
-    if (disabled || busy || busyRef.current || invalid || (!length && !selected && !location)) return;
-    if (location && !selected) {
+    if (disabled || busy || busyRef.current || invalid || (!length && !hasFiles && !location)) return;
+    if (location && !hasFiles) {
       closeEmojiPicker();
       setMenuOpen(false);
       busyRef.current = true;
-      setUploading(true);
-      setAttachmentError("");
+      setSendingLocation(true);
+      setLocationSendError("");
       const operation = locationRetryRef.current ?? {
         clientMessageId: crypto.randomUUID(), caption: value, location,
       };
@@ -499,47 +475,20 @@ export default function MessageComposer({
           clearLocation();
         }
       } catch (err) {
-        setAttachmentError(err.message || "Location could not be sent. Retry to confirm this message.");
+        setLocationSendError(err.message || "Location could not be sent. Retry to confirm this message.");
       } finally {
-        setUploading(false);
+        setSendingLocation(false);
         busyRef.current = false;
       }
       return;
     }
-    if (!selected) { await onSend(); return; }
+    if (!hasFiles) { await onSend(); return; }
     closeEmojiPicker();
     setMenuOpen(false);
     busyRef.current = true;
-    setUploading(true);
-    setAttachmentError("");
-    const controller = new AbortController();
-    uploadRef.current = controller;
     try {
-      let operation = retryRef.current;
-      if (!operation) {
-        const attachment = await uploadAttachment(
-          conversationId,
-          selected,
-          controller.signal,
-        );
-        if (controller.signal.aborted) return;
-        operation = { id: attachment.id, clientMessageId: crypto.randomUUID(), caption: value, location };
-        retryRef.current = operation;
-      }
-      if (controller.signal.aborted) return;
-      if (await onSend([operation.id], operation.clientMessageId, operation.caption, operation.location)) {
-        retryRef.current = null; setSelected(null);
-        clearLocation();
-      }
-    } catch (err) {
-      if (!controller.signal.aborted)
-        setAttachmentError(
-          err.response?.data?.message ||
-            err.message ||
-            "Attachment upload failed.",
-        );
+      if (await attachments.send(onSend, value, location)) clearLocation();
     } finally {
-      if (!controller.signal.aborted) setUploading(false);
       busyRef.current = false;
     }
   };
@@ -641,22 +590,20 @@ export default function MessageComposer({
           <div className="mb-2 flex items-center justify-between gap-2 text-sm">
             <span role="status" className="flex items-center gap-2">{locating && <LoaderCircle size={16} className="animate-spin" />}
               {locating ? "Finding current location..." : "Share current location"}</span>
-            <button type="button" disabled={pending || uploading} aria-label="Remove selected location" onClick={clearLocation}
+            <button type="button" disabled={pending || submitting || unconfirmed} aria-label="Remove selected location" onClick={clearLocation}
               className="flex size-11 items-center justify-center rounded-lg hover:bg-blue-500/10"><X size={18} /></button>
           </div>
           {location && <MessageLocation key={`${location.latitude},${location.longitude}`} location={location} />}
           {locationSelection.error && <div><p role="alert" className="text-sm text-red-400">{locationSelection.error}</p>
-            <button type="button" disabled={disabled || busy} onClick={requestLocation} className="min-h-11 text-sm underline">Retry location</button></div>}
+            <button type="button" disabled={disabled || busy || unconfirmed} onClick={requestLocation} className="min-h-11 text-sm underline">Retry location</button></div>}
           {location && <p className="text-xs opacity-75">A single position is shared when you send. This is not live tracking.</p>}
         </div>}
-        {!editing && selected && <div className="mb-2 flex items-center gap-2 rounded-lg border border-slate-500/30 p-2 text-sm">
-          <FileText size={18} /><span className="min-w-0 flex-1 truncate">{selected.name}</span>
-          <button type="button" disabled={busy} aria-label="Remove selected file" onClick={() => { setSelected(null); retryRef.current = null; setAttachmentError(""); }}><X size={18} /></button>
-        </div>}
+        {!editing && hasFiles && <AttachmentDraftPreview draft={attachments} canAdd={canAddFiles} busy={busy}
+          isDark={isDark} onAddMore={() => mixedInput.current?.click()} />}
         <div className="flex items-end gap-2 sm:gap-3">
           <div ref={menuRef} className="relative shrink-0">
             <button type="button" aria-label="Add attachment" aria-expanded={menuOpen}
-              disabled={disabled || busy || Boolean(editing)}
+              disabled={disabled || busy || Boolean(editing) || unconfirmed}
               onClick={() => {
                 dismissShortcodes();
                 closeEmojiPicker();
@@ -677,8 +624,9 @@ export default function MessageComposer({
               <button type="button" disabled={Boolean(location)} onClick={requestLocation}
                 className="flex w-full items-center gap-3 rounded-lg px-3 py-3 text-left text-sm hover:bg-blue-500/10 disabled:opacity-40"><MapPin size={20} className="text-emerald-500" /> Location</button>
             </div>}
-            <input ref={imageInput} type="file" accept=".jpg,.jpeg,.png,.webp" hidden onChange={event => choose(event, "image")} />
-            <input ref={documentInput} type="file" accept=".pdf,.docx,.xlsx,.pptx,.txt" hidden onChange={event => choose(event, "document")} />
+            <input ref={imageInput} type="file" accept={imageAccept} multiple hidden onChange={choose} />
+            <input ref={documentInput} type="file" accept={documentAccept} multiple hidden onChange={choose} />
+            <input ref={mixedInput} type="file" accept={`${imageAccept},${documentAccept}`} multiple hidden onChange={choose} />
           </div>
           <button
             type="button"
@@ -686,7 +634,7 @@ export default function MessageComposer({
             aria-label="Emoji picker"
             aria-haspopup="dialog"
             aria-expanded={emojiOpen}
-            disabled={uploading}
+            disabled={submitting || captionLocked}
             aria-controls={emojiOpen ? pickerId : undefined}
             onClick={toggleEmojiPicker}
             className={
@@ -707,7 +655,8 @@ export default function MessageComposer({
             ref={textareaRef}
             rows={1}
             value={value}
-            disabled={uploading || pending}
+            disabled={submitting || pending}
+            readOnly={captionLocked}
             onChange={handleTextChange}
             onSelect={(event) => trackShortcode(event.currentTarget)}
             onBlur={() => {
@@ -737,17 +686,17 @@ export default function MessageComposer({
             }
             aria-invalid={invalid}
             aria-describedby={id + "-help" + (error ? " " + id + "-error" : "")}
-            placeholder={editing ? "Edit message..." : "Write a message..."}
+            placeholder={editing ? "Edit message..." : hasFiles ? "Add a caption..." : "Write a message..."}
             className={"chat-flag-text max-h-28 min-h-11 min-w-0 flex-1 field-sizing-content resize-none overflow-y-auto rounded-xl border px-3 py-2.5 text-base leading-[22px] sm:text-sm outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-500/20 " +
               (isDark ? "border-[#293854] bg-[#080e1c] text-white placeholder:text-slate-500" :
                 "border-slate-200 bg-slate-50 text-slate-900 placeholder:text-slate-400")}
           />
-          <button type="submit" disabled={disabled || busy || (!length && (editing || (!selected && !location))) || invalid}
-            aria-label={editing ? pending ? "Saving edit" : "Save edit" : busy ? "Sending message" : "Send message"}
+          <button type="submit" disabled={disabled || busy || (!length && (editing || (!hasFiles && !location))) || invalid}
+            aria-label={editing ? pending ? "Saving edit" : "Save edit" : busy ? "Sending message" : retrySend ? "Retry send" : "Send message"}
             className="flex h-11 min-w-11 shrink-0 items-center justify-center gap-2 rounded-xl bg-blue-600 px-3 text-sm sm:px-4 font-semibold text-white hover:bg-blue-700 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-500 disabled:cursor-not-allowed disabled:opacity-50">
             {busy ? <LoaderCircle size={19} className="animate-spin" aria-hidden="true" /> :
               <Send size={19} aria-hidden="true" />}
-            <span className="hidden sm:inline">{editing ? pending ? "Saving..." : "Save edit" : busy ? "Sending..." : "Send"}</span>
+            <span className="hidden sm:inline">{editing ? pending ? "Saving..." : "Save edit" : busy ? "Sending..." : retrySend ? "Retry send" : "Send"}</span>
           </button>
         </div>
         <p id={id + "-help"} className={invalid ? "mt-2 text-xs " +
@@ -755,9 +704,9 @@ export default function MessageComposer({
           {invalid ? "Message must contain no more than 5,000 characters." :
             editing ? "Press Enter to save or Shift+Enter for a new line." : "Press Enter to send or Shift+Enter for a new line."}
         </p>
-        {attachmentError && (
+        {(attachments.error || locationSendError) && (
           <p role="alert" className="mt-2 text-sm text-red-400">
-            {attachmentError}
+            {attachments.error || locationSendError}
           </p>
         )}
         {error && (

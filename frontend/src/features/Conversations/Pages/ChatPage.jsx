@@ -595,17 +595,20 @@ const activity = useConversationActivity(
         submittedRef.current) return false;
     const operation = { conversationId, draft: submitted };
     submittedRef.current = operation;
-    const success = await session.send(conversationId, text, attachmentIds, clientMessageId, location);
-    if (success && submitted && draftsRef.current[conversationId] === submitted && submitted.text === text) {
-      // Do not erase text typed during the request or another conversation's draft.
-      draftsRef.current = {
-        ...draftsRef.current,
-        [conversationId]: { text: "", revision: submitted.revision + 1 },
-      };
-      setDrafts(draftsRef.current);
+    try {
+      const success = await session.send(conversationId, text, attachmentIds, clientMessageId, location);
+      if (success && submitted && draftsRef.current[conversationId] === submitted && submitted.text === text) {
+        // Do not erase text typed during the request or another conversation's draft.
+        draftsRef.current = {
+          ...draftsRef.current,
+          [conversationId]: { text: "", revision: submitted.revision + 1 },
+        };
+        setDrafts(draftsRef.current);
+      }
+      return success;
+    } finally {
+      if (submittedRef.current === operation) submittedRef.current = null;
     }
-    if (submittedRef.current === operation) submittedRef.current = null;
-    return success;
   };
 
   const handleSelect = useCallback(

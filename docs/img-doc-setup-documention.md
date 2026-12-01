@@ -1,6 +1,6 @@
 # Image and document sharing
 
-Sandesh extends its existing one-to-one messaging flow with private image and document attachments. The React message composer exposes a `+` button with separate Image and Document file pickers. The selected file is uploaded through an authenticated REST endpoint, and its attachment ID is passed to the existing SignalR message-send operation. Captions are optional. The current frontend testing implementation selects one file per message; the backend supports multiple attachments.
+Sandesh supports private image and document attachments in one-to-one chats. From the composer’s `+` menu, choose Image or Document and select one or more files. Use **Add more files** in the preview to add either type before reaching the file limit, and remove individual files as needed. Add an optional caption in the composer. Files upload individually through the authenticated REST endpoint and are sent together as one SignalR message.
 
 Actual files are stored as original binary bytes in private filesystem storage. SQL Server stores attachment metadata and message relationships only. Files are not converted to Base64, stored as database BLOBs, or transmitted through SignalR. Existing text messages remain supported.
 
@@ -128,6 +128,8 @@ Example send payload:
 
 Use a new operation ID for each distinct attachment message and reuse the same ID for a retry of the same operation. The server determines message type (`0` text, `1` image, `2` document, `3` mixed). File upload alone does not send a message. The message service links pending attachments atomically with the message, validates ownership, conversation, expiry, deletion state and combined size, and returns attachment metadata for real-time delivery and history.
 
+Uploads run sequentially in selection order. If an upload fails, the composer keeps earlier upload IDs and waits for a retry or for the failed file to be removed. An unconfirmed message send retains the same caption, attachment IDs and operation ID. If the server definitively rejects unavailable pending attachments, sending again uploads a fresh batch. Cancelling an upload or leaving the chat attempts to delete known unsent uploads. Pending uploads whose IDs never reached the browser or whose send outcome is unknown remain subject to server expiry and cleanup.
+
 Upload rate limiting is 20 requests per minute; the download policy is 120 requests per minute when attached to the download action. Partitions use the authenticated identifier or IP fallback. Request limits are 27 MiB total and 26 MiB per multipart section; individual file limits are enforced separately. Typical failures include 400 invalid file, 401 invalid login, 403 privacy denial, 404 unavailable attachment/conversation, 409 conflict, 413 oversized file, 429 throttling/pending limit and 503 disabled uploads or unavailable storage/scanner. Framework and SignalR error formats can differ. Downloads use `Cache-Control: no-store`, `nosniff` and a restrictive sandbox CSP.
 
 ## Storage and attachment lifecycle
@@ -150,7 +152,7 @@ npx eslint src --no-warn-ignored
 npm run build
 ```
 
-Use two dedicated local test accounts. Open the `+` menu, select an image or document, and send it with or without a caption. Confirm receipt, image rendering, document download, delivery/read status and history after refresh. Verify ordinary text messaging still works. Test unsupported/oversized files, unauthorized access by a third account, locked-chat access without a valid grant, expired or canceled pending uploads, offline delivery and persistence after restarting the backend. Do not use real private documents or live user data for testing.
+Use two dedicated local test accounts. Send a single image, several documents, and a mixed batch with and without a caption. Confirm that each send creates one bubble, attachments remain in selection order after refresh, every image opens, documents download individually, and delivery/read status still updates. Check append/remove, file limits, partial upload failure and retry, cancellation, conversation switching, clear/delete actions and the shared-media count. Test unauthorized access by a third account, locked-chat access without a valid grant, offline delivery and persistence after restarting the backend. Use synthetic files and dedicated accounts for these checks.
 
 ### Verify database records
 
