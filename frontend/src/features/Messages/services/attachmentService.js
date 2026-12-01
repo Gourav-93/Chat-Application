@@ -10,9 +10,9 @@ export async function uploadAttachment(conversationId, file, signal) {
   return data;
 }
 
-export async function readAttachment(id, signal) {
+export async function readAttachment(id, signal, onDownloadProgress) {
   const { data } = await api.get(`/attachments/${encodeURIComponent(id)}`, {
-    responseType: "blob", signal, timeout: 120000,
+    responseType: "blob", signal, timeout: 120000, onDownloadProgress,
   });
   return data;
 }

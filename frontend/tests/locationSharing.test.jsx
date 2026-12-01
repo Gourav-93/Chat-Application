@@ -82,7 +82,9 @@ describe("location composer", () => {
     expect(locate).not.toHaveBeenCalled();
   });
   it("keeps image uploads and location in the same existing send flow", async () => {
-    getAttachmentCapabilities.mockResolvedValue({ enabled: true, maxImageBytes: 10000 });
+    getAttachmentCapabilities.mockResolvedValue({
+      enabled: true, maxImageBytes: 10000, maxDocumentBytes: 25000, maxAttachments: 5, maxTotalBytes: 50000,
+    });
     uploadAttachment.mockResolvedValue({ id: "attachment-id" });
     const { container, onSend } = composer();
     await selectLocation(); resolveLocation();
