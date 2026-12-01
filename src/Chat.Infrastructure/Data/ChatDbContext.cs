@@ -84,6 +84,8 @@ public class ChatDbContext : DbContext
             "([Latitude] IS NOT NULL AND [Longitude] IS NOT NULL AND [Latitude] BETWEEN -90 AND 90 AND [Longitude] BETWEEN -180 AND 180 AND [Type] = 4)"));
         modelBuilder.Entity<Message>().ToTable(t => t.HasCheckConstraint(
             "CK_Messages_SuppressedReceipts", "[IsDeliverySuppressed] = 0 OR ([DeliveredAt] IS NULL AND [ReadAt] IS NULL)"));
+        modelBuilder.Entity<Message>().HasOne<Message>().WithMany()
+            .HasForeignKey(m => m.ReplyToMessageId).OnDelete(DeleteBehavior.NoAction);
         modelBuilder.Entity<Message>().HasIndex(m=>m.SenderId);
         modelBuilder.Entity<Message>().Property(m=>m.Type).HasDefaultValue(MessageType.Text);
         modelBuilder.Entity<Message>().HasIndex(m=>new {m.SenderId,m.ClientMessageId}).IsUnique().HasFilter("[ClientMessageId] IS NOT NULL");

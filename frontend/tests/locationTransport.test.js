@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { createMessageHistoryService } from "../src/features/Messages/services/MessageHistoryService";
 
@@ -17,6 +18,7 @@ const message = { id: 1, conversationId: 1, senderId: "a", receiverId: "b", text
   location, attachments: [], sentAt: "2026-11-25T10:00:00Z" };
 let service, handlers, onMessages;
 beforeEach(async () => {
+  vi.stubGlobal("window", globalThis);
   handlers = new Map();
   transport.connection = {
     state: "Connected", on: (name, handler) => handlers.set(name, handler),
@@ -30,7 +32,10 @@ beforeEach(async () => {
   service = createMessageHistoryService("token", Date.now() + 60000, { onMessages });
   await service.start();
 });
-afterEach(async () => { await service?.dispose(); });
+afterEach(async () => {
+  await service?.dispose();
+  vi.unstubAllGlobals();
+});
 
 it("sends structured zero coordinates through the existing SignalR method", async () => {
   await service.send(1, "", [], "operation-id", location);
@@ -49,6 +54,27 @@ it("preserves location data in paginated history", async () => {
     if (method === "GetMessages") handlers.get("MessageHistory")([message]);
   });
   expect(await service.request(1, 1, 20, () => true)).toEqual([message]);
+});
+
+it("sends only the original message ID and preserves the server quote on receive and history", async () => {
+  await service.send(1, "A reply", [], "reply-operation", null, 1);
+  expect(transport.connection.invoke).toHaveBeenCalledTimes(1);
+  expect(transport.connection.invoke).toHaveBeenCalledWith("SendMessage", {
+    conversationId: 1, text: "A reply", attachmentIds: [],
+    clientMessageId: "reply-operation", replyToMessageId: 1,
+  });
+
+  const reply = {
+    ...message, id: 2, type: 0, location: null, text: "A reply",
+    replyToMessageId: 1, replyPreview: { senderId: "a", senderName: "A", text: "", kind: "Location" },
+  };
+  handlers.get("ReceiveMessage")(reply);
+  expect(onMessages).toHaveBeenCalledWith([reply]);
+
+  transport.connection.invoke.mockImplementation(async (method) => {
+    if (method === "GetMessages") handlers.get("MessageHistory")([reply]);
+  });
+  expect(await service.request(1, 1, 20, () => true)).toEqual([reply]);
 });
 it("keeps the text and attachment request payloads compatible", async () => {
   await service.send(1, "Hello 😀");

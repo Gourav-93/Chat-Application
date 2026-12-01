@@ -587,7 +587,7 @@ const activity = useConversationActivity(
     draftsRef.current = { ...draftsRef.current, [conversationId]: next };
     setDrafts(draftsRef.current);
   };
-  const sendDraft = async (attachmentIds = [], clientMessageId = null, caption = null, location = null) => {
+  const sendDraft = async (attachmentIds = [], clientMessageId = null, caption = null, location = null, replyToMessageId = null) => {
     if (blocks.loading || blocks.busy || blocks.isBlocked(selection.conversation?.otherUserId)) return false;
     const submitted = draftsRef.current[conversationId];
     const text = caption ?? submitted?.text ?? "";
@@ -596,7 +596,7 @@ const activity = useConversationActivity(
     const operation = { conversationId, draft: submitted };
     submittedRef.current = operation;
     try {
-      const success = await session.send(conversationId, text, attachmentIds, clientMessageId, location);
+      const success = await session.send(conversationId, text, attachmentIds, clientMessageId, location, replyToMessageId);
       if (success && submitted && draftsRef.current[conversationId] === submitted && submitted.text === text) {
         // Do not erase text typed during the request or another conversation's draft.
         draftsRef.current = {

@@ -8,14 +8,37 @@
  * 4. Preserve scroll position and keyboard focus during older-message pagination.
  */
 
-import { Fragment, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
+import {
+  Fragment,
+  useCallback,
+  useContext,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { createPortal, flushSync } from "react-dom";
-import { ArrowLeft, Check, CheckCheck, ChevronDown, LoaderCircle, MessageCircleMore, Pencil, Trash2, UserRound } from "lucide-react";
+import {
+  ArrowLeft,
+  Check,
+  CheckCheck,
+  ChevronDown,
+  LoaderCircle,
+  MessageCircleMore,
+  Pencil,
+  Reply,
+  Trash2,
+  UserRound,
+} from "lucide-react";
 import { ThemeContext } from "../../../app/ThemeContext";
 import emojiRegex from "emoji-regex";
 import { getDisplayName } from "../../../shared/lib/displayIdentity";
 import ContactInfoPanel from "./ContactInfoPanel";
 import MessageComposer from "./MessageComposer";
+import ReplyQuote from "./ReplyQuote";
+import { previewFromMessage } from "./replyPreview";
 import MessageAttachments from "./MessageAttachments";
 import MessageLocation from "./MessageLocation";
 import { ChatActions } from "../../Conversations/Components/ConversationList";
@@ -26,9 +49,13 @@ const emojiPattern = emojiRegex();
 function isEmojiOnly(text) {
   if (!text.trim()) return false;
   // Text-default symbols such as a bare copyright sign keep their text appearance.
-  return !text.replace(emojiPattern, (emoji) =>
-    /^\p{Emoji}$/u.test(emoji) && !/\p{Emoji_Presentation}/u.test(emoji) ? emoji : ""
-  ).trim();
+  return !text
+    .replace(emojiPattern, (emoji) =>
+      /^\p{Emoji}$/u.test(emoji) && !/\p{Emoji_Presentation}/u.test(emoji)
+        ? emoji
+        : "",
+    )
+    .trim();
 }
 
 // Compare local calendar dates, including across DST changes and pagination.
@@ -50,19 +77,29 @@ function formatMessageTimestamp(value) {
   return {
     iso: date.toISOString(),
     label: date.toLocaleTimeString(undefined, {
-      hour: "2-digit", minute: "2-digit", hour12: true,
+      hour: "2-digit",
+      minute: "2-digit",
+      hour12: true,
     }),
     full: date.toLocaleString(),
     dayKey,
-    dayLabel: dayKey === getLocalDateKey(today) ? "Today" :
-      dayKey === getLocalDateKey(yesterday) ? "Yesterday" :
-        date.toLocaleDateString(undefined, { day: "numeric", month: "long", year: "numeric" }),
+    dayLabel:
+      dayKey === getLocalDateKey(today)
+        ? "Today"
+        : dayKey === getLocalDateKey(yesterday)
+          ? "Yesterday"
+          : date.toLocaleDateString(undefined, {
+              day: "numeric",
+              month: "long",
+              year: "numeric",
+            }),
   };
 }
 
 // Presence never determines receipts: only valid persisted/event timestamps do.
 function getReceiptStatus(message) {
-  const confirmed = (value) => typeof value === "string" && Number.isFinite(Date.parse(value));
+  const confirmed = (value) =>
+    typeof value === "string" && Number.isFinite(Date.parse(value));
   if (confirmed(message.readAt)) return "Read";
   if (confirmed(message.deliveredAt)) return "Delivered";
   return "Sent";
@@ -70,11 +107,23 @@ function getReceiptStatus(message) {
 
 // History comes from the dashboard-owned hook; this component never fetches.
 export default function ChatPanel({
-  selection, history, onBack, session, activity, draft, onDraftChange, onSend,
-  onTypingInput, stopTyping, isTyping = false,
+  selection,
+  history,
+  onBack,
+  session,
+  activity,
+  draft,
+  onDraftChange,
+  onSend,
+  onTypingInput,
+  stopTyping,
+  isTyping = false,
   onConversationAction,
-  actionBusy = false, pendingConversationId,
-  blocks, contactName, onSaveContactName,
+  actionBusy = false,
+  pendingConversationId,
+  blocks,
+  contactName,
+  onSaveContactName,
 }) {
   const theme = useContext(ThemeContext);
   const isDark = theme?.isDark ?? true;
@@ -97,6 +146,9 @@ export default function ChatPanel({
   const [messageMenu, setMessageMenu] = useState(null);
   const [contactInfoKey, setContactInfoKey] = useState(null);
   const messageMenuRef = useRef(null);
+  const [replySelection, setReplySelection] = useState(null);
+  const [replyNotice, setReplyNotice] = useState(null);
+  const replyRetryRef = useRef(null);
   const [deleteDialog, setDeleteDialog] = useState(null);
   const [deleteBusy, setDeleteBusy] = useState(false);
   const deleteRequestRef = useRef(false);
@@ -106,15 +158,21 @@ export default function ChatPanel({
   const closeDelete = useCallback(() => {
     const focus = deleteDialog?.returnFocus;
     setDeleteDialog(null);
-    window.requestAnimationFrame(() => (focus?.isConnected ? focus : headingRef.current)
-      ?.focus?.({ preventScroll: true }));
+    window.requestAnimationFrame(() =>
+      (focus?.isConnected ? focus : headingRef.current)?.focus?.({
+        preventScroll: true,
+      }),
+    );
   }, [deleteDialog]);
   useEffect(() => {
     if (!deleteDialog) return undefined;
-    (deleteBusy ? deleteDialogRef.current : deleteCancelRef.current)?.focus({ preventScroll: true });
+    (deleteBusy ? deleteDialogRef.current : deleteCancelRef.current)?.focus({
+      preventScroll: true,
+    });
     const onKeyDown = (event) => {
       if (event.key === "Escape" && !deleteBusy) {
-        event.preventDefault(); closeDelete();
+        event.preventDefault();
+        closeDelete();
       }
     };
     document.addEventListener("keydown", onKeyDown);
@@ -130,37 +188,67 @@ export default function ChatPanel({
   const selectionKey = conversation
     ? conversation.conversationId + ":" + (selection.generation ?? 0)
     : null;
-  const displayName = contactName || getDisplayName(conversation?.otherUserName);
-  const contactInfoOpen = Boolean(selectionKey && contactInfoKey === selectionKey);
+  const displayName =
+    contactName || getDisplayName(conversation?.otherUserName);
+  const contactInfoOpen = Boolean(
+    selectionKey && contactInfoKey === selectionKey,
+  );
   const messages = history.messages;
-  const emojiOnlyByMessage = useMemo(() => messages.map(({ text, attachments, location }) =>
-    !location && !attachments?.length && isEmojiOnly(text ?? ""),
-  ), [messages]);
+  const emojiOnlyByMessage = useMemo(
+    () =>
+      messages.map(
+        ({ text, attachments, location }) =>
+          !location && !attachments?.length && isEmojiOnly(text ?? ""),
+      ),
+    [messages],
+  );
   const busy = history.isLoading || history.isLoadingOlder;
   const muted = isDark ? "text-slate-400" : "text-slate-500";
   const imageBorder = isDark ? "border-[#293854]" : "border-slate-200";
-  const activityAvailable = session.status === "connected" && !session.requiresSignIn;
+  const activityAvailable =
+    session.status === "connected" && !session.requiresSignIn;
   const blocked = blocks?.isBlocked(conversation?.otherUserId) ?? false;
   const showTyping = activityAvailable && isTyping && !blocked;
-  let recipientActivity = activityAvailable ? activity.label : "Activity unavailable";
+  let recipientActivity = activityAvailable
+    ? activity.label
+    : "Activity unavailable";
   if (recipientActivity === "typing...") {
-    const presence = session.presence.get(conversation?.otherUserId?.toLowerCase());
+    const presence = session.presence.get(
+      conversation?.otherUserId?.toLowerCase(),
+    );
     recipientActivity = presence?.isOnline === true ? "Online" : null;
   }
   const activityError = activity.error || session.receiptError;
-  const canLoadOlder = Boolean(selectionKey && history.hasMore && !busy &&
-    !history.error && !history.requiresSignIn);
+  const canLoadOlder = Boolean(
+    selectionKey &&
+    history.hasMore &&
+    !busy &&
+    !history.error &&
+    !history.requiresSignIn,
+  );
   const menuMessage = messageMenu?.message;
-  const canEditMenuMessage = Boolean(menuMessage && messageMenu.own && !blocked &&
-    !menuMessage.isDeletedForEveryone && menuMessage.type === 0 &&
-    !menuMessage.attachments?.length &&
-    currentTime <= Date.parse(menuMessage.sentAt) + 15 * 60 * 1000);
-  const canDeleteForEveryone = Boolean(menuMessage && messageMenu.own &&
+  const canEditMenuMessage = Boolean(
+    menuMessage &&
+    messageMenu.own &&
+    !blocked &&
     !menuMessage.isDeletedForEveryone &&
-    currentTime <= Date.parse(menuMessage.sentAt) + 48 * 60 * 60 * 1000);
+    menuMessage.type === 0 &&
+    !menuMessage.attachments?.length &&
+    currentTime <= Date.parse(menuMessage.sentAt) + 15 * 60 * 1000,
+  );
+  const canDeleteForEveryone = Boolean(
+    menuMessage &&
+    messageMenu.own &&
+    !menuMessage.isDeletedForEveryone &&
+    currentTime <= Date.parse(menuMessage.sentAt) + 48 * 60 * 60 * 1000,
+  );
 
-  const activeEdit = editing?.selectionKey === selectionKey && !blocked && !session.requiresSignIn
-    ? editing.message : null;
+  const activeEdit =
+    editing?.selectionKey === selectionKey &&
+    !blocked &&
+    !session.requiresSignIn
+      ? editing.message
+      : null;
 
   const beginEdit = (message) => {
     setEditing({ message, selectionKey });
@@ -172,7 +260,11 @@ export default function ChatPanel({
     setEditing(null);
     setEditError("");
   };
-  const requestDelete = (message, everyone, returnFocus = document.activeElement) => {
+  const requestDelete = (
+    message,
+    everyone,
+    returnFocus = document.activeElement,
+  ) => {
     setDeleteError("");
     setDeleteDialog({ message, everyone, returnFocus });
   };
@@ -185,15 +277,27 @@ export default function ChatPanel({
       closeMessageMenu();
       return;
     }
-    setMessageMenu({ id: message.id, message, own, anchor, left: 8, top: 8,
-      maxHeight: window.innerHeight - 16, visible: false });
+    setMessageMenu({
+      id: message.id,
+      message,
+      own,
+      anchor,
+      left: 8,
+      top: 8,
+      maxHeight: window.innerHeight - 16,
+      visible: false,
+    });
   };
   useLayoutEffect(() => {
     if (!messageMenu) return undefined;
     const menu = messageMenuRef.current;
     const anchor = messageMenu.anchor;
-    const bubble = anchor?.closest("[data-message-bubble]")?.getBoundingClientRect();
-    const messageBounds = anchor?.closest("[data-message-bubble]")?.parentElement?.getBoundingClientRect();
+    const bubble = anchor
+      ?.closest("[data-message-bubble]")
+      ?.getBoundingClientRect();
+    const messageBounds = anchor
+      ?.closest("[data-message-bubble]")
+      ?.parentElement?.getBoundingClientRect();
     if (!menu || !bubble) return undefined;
     const margin = 8;
     const gap = 6;
@@ -201,14 +305,17 @@ export default function ChatPanel({
     const width = Math.min(bounds.width, window.innerWidth - margin * 2);
     const visible = viewportRef.current?.getBoundingClientRect();
     const safeTop = Math.max(margin, visible?.top ?? margin);
-    const safeBottom = Math.min(window.innerHeight - margin, visible?.bottom ?? window.innerHeight - margin);
+    const safeBottom = Math.min(
+      window.innerHeight - margin,
+      visible?.bottom ?? window.innerHeight - margin,
+    );
     const height = Math.min(bounds.height, safeBottom - safeTop);
     const fitsLeft = bubble.left - gap - width >= margin;
     const fitsRight = bubble.right + gap + width <= window.innerWidth - margin;
     let left;
     let top;
     let maxHeight = Math.max(48, safeBottom - safeTop);
-    if ((messageMenu.own && fitsLeft) || !fitsRight && fitsLeft) {
+    if ((messageMenu.own && fitsLeft) || (!fitsRight && fitsLeft)) {
       left = bubble.left - gap - width;
       top = anchor.getBoundingClientRect().top;
     } else if (fitsRight) {
@@ -218,46 +325,81 @@ export default function ChatPanel({
       const below = safeBottom - (messageBounds?.bottom ?? bubble.bottom) - gap;
       const above = (messageBounds?.top ?? bubble.top) - safeTop - gap;
       const openBelow = below >= height || below >= above;
-      maxHeight = Math.max(48, Math.min(height, Math.max(48, openBelow ? below : above)));
+      maxHeight = Math.max(
+        48,
+        Math.min(height, Math.max(48, openBelow ? below : above)),
+      );
       left = messageMenu.own ? bubble.right - width : bubble.left;
-      top = openBelow ? (messageBounds?.bottom ?? bubble.bottom) + gap :
-        (messageBounds?.top ?? bubble.top) - maxHeight - gap;
+      top = openBelow
+        ? (messageBounds?.bottom ?? bubble.bottom) + gap
+        : (messageBounds?.top ?? bubble.top) - maxHeight - gap;
     }
     left = Math.max(margin, Math.min(left, window.innerWidth - width - margin));
-    top = Math.max(safeTop, Math.min(top, safeBottom - Math.min(height, maxHeight)));
-    if (messageMenu.left !== left || messageMenu.top !== top || messageMenu.maxHeight !== maxHeight) {
-      setMessageMenu((current) => current?.id === messageMenu.id
-        ? { ...current, left, top, maxHeight } : current);
+    top = Math.max(
+      safeTop,
+      Math.min(top, safeBottom - Math.min(height, maxHeight)),
+    );
+    if (
+      messageMenu.left !== left ||
+      messageMenu.top !== top ||
+      messageMenu.maxHeight !== maxHeight
+    ) {
+      setMessageMenu((current) =>
+        current?.id === messageMenu.id
+          ? { ...current, left, top, maxHeight }
+          : current,
+      );
     }
     const frame = !messageMenu.visible
-      ? window.requestAnimationFrame(() => setMessageMenu((current) => current?.id === messageMenu.id
-        ? { ...current, visible: true } : current))
+      ? window.requestAnimationFrame(() =>
+          setMessageMenu((current) =>
+            current?.id === messageMenu.id
+              ? { ...current, visible: true }
+              : current,
+          ),
+        )
       : null;
     menu.querySelector("button")?.focus({ preventScroll: true });
-    return () => { if (frame !== null) window.cancelAnimationFrame(frame); };
+    return () => {
+      if (frame !== null) window.cancelAnimationFrame(frame);
+    };
   }, [messageMenu]);
   useEffect(() => {
     if (!messageMenu) return undefined;
     const closeOutside = (event) => {
-      if (!messageMenuRef.current?.contains(event.target) && !messageMenu.anchor?.contains(event.target)) {
+      if (
+        !messageMenuRef.current?.contains(event.target) &&
+        !messageMenu.anchor?.contains(event.target)
+      ) {
         setMessageMenu(null);
       }
     };
     const onKeyDown = (event) => {
-      const items = [...(messageMenuRef.current?.querySelectorAll("button[role='menuitem']") ?? [])];
+      const items = [
+        ...(messageMenuRef.current?.querySelectorAll(
+          "button[role='menuitem']",
+        ) ?? []),
+      ];
       const index = items.indexOf(document.activeElement);
       if (event.key === "Escape") {
         event.preventDefault();
         const anchor = messageMenu.anchor;
         setMessageMenu(null);
-        window.requestAnimationFrame(() => anchor?.focus?.({ preventScroll: true }));
+        window.requestAnimationFrame(() =>
+          anchor?.focus?.({ preventScroll: true }),
+        );
       } else if (event.key === "ArrowDown" || event.key === "ArrowUp") {
         event.preventDefault();
-        items[(index + (event.key === "ArrowDown" ? 1 : items.length - 1)) % items.length]?.focus();
+        items[
+          (index + (event.key === "ArrowDown" ? 1 : items.length - 1)) %
+            items.length
+        ]?.focus();
       } else if (event.key === "Home") {
-        event.preventDefault(); items[0]?.focus();
+        event.preventDefault();
+        items[0]?.focus();
       } else if (event.key === "End") {
-        event.preventDefault(); items.at(-1)?.focus();
+        event.preventDefault();
+        items.at(-1)?.focus();
       } else if (event.key === "Tab") setMessageMenu(null);
     };
     const viewport = viewportRef.current;
@@ -277,16 +419,23 @@ export default function ChatPanel({
   const confirmDelete = async () => {
     if (!deleteDialog || deleteRequestRef.current) return;
     deleteRequestRef.current = true;
-    setDeleteBusy(true); setDeleteError("");
+    setDeleteBusy(true);
+    setDeleteError("");
     try {
-      if (deleteDialog.everyone) await session.deleteMessageForEveryone(deleteDialog.message.id);
+      if (deleteDialog.everyone)
+        await session.deleteMessageForEveryone(deleteDialog.message.id);
       else await session.deleteMessageForMe(deleteDialog.message.id);
       if (editing?.message?.id === deleteDialog.message.id) cancelEdit();
       session.applyMessageDeletion(deleteDialog.message, deleteDialog.everyone);
       closeDelete();
     } catch (error) {
-      setDeleteError(error?.message || "Unable to delete this message. Try again.");
-    } finally { deleteRequestRef.current = false; setDeleteBusy(false); }
+      setDeleteError(
+        error?.message || "Unable to delete this message. Try again.",
+      );
+    } finally {
+      deleteRequestRef.current = false;
+      setDeleteBusy(false);
+    }
   };
   const saveEdit = async () => {
     if (!activeEdit || editBusy) return;
@@ -301,7 +450,9 @@ export default function ChatPanel({
       await session.editMessage(activeEdit.id, text);
       setEditing(null);
     } catch (error) {
-      setEditError(error?.message || "Unable to edit this message. You can retry.");
+      setEditError(
+        error?.message || "Unable to edit this message. You can retry.",
+      );
     } finally {
       setEditBusy(false);
     }
@@ -315,9 +466,12 @@ export default function ChatPanel({
     const handleFocusChange = (event) => {
       const pending = paginationFocusRef.current;
       // Leave intentional navigation alone, including controls outside this panel.
-      if (pending && event.target !== pending.button &&
-          event.target !== document.body &&
-          event.target !== document.documentElement) {
+      if (
+        pending &&
+        event.target !== pending.button &&
+        event.target !== document.body &&
+        event.target !== document.documentElement
+      ) {
         paginationFocusRef.current = null;
       }
     };
@@ -332,19 +486,23 @@ export default function ChatPanel({
     if (paginationFocusRef.current?.selectionKey !== selectionKey) {
       paginationFocusRef.current = null;
     }
-    if (anchorRef.current?.selectionKey !== selectionKey) anchorRef.current = null;
+    if (anchorRef.current?.selectionKey !== selectionKey)
+      anchorRef.current = null;
     const viewport = viewportRef.current;
     if (!viewport || busy) return;
 
     const anchor = anchorRef.current;
     const last = messages.at(-1);
     const previousLast = lastMessageRef.current;
-    const needsInitialPosition = messages.length > 0 && positionedRef.current !== selectionKey;
-    const shouldFollowBottom = positionedRef.current === selectionKey &&
-      (followBottomRef.current || (
-        previousLast?.selectionKey === selectionKey && previousLast.id !== last?.id &&
-        last?.senderId.toLowerCase() === String(history.userId).toLowerCase()
-      ));
+    const needsInitialPosition =
+      messages.length > 0 && positionedRef.current !== selectionKey;
+    const shouldFollowBottom =
+      positionedRef.current === selectionKey &&
+      (followBottomRef.current ||
+        (previousLast?.selectionKey === selectionKey &&
+          previousLast.id !== last?.id &&
+          last?.senderId.toLowerCase() ===
+            String(history.userId).toLowerCase()));
 
     if (anchor) {
       const item = Array.from(
@@ -353,7 +511,8 @@ export default function ChatPanel({
 
       // Anchor to an existing bubble so status/control height changes are safe.
       if (item) {
-        const offset = item.getBoundingClientRect().top -
+        const offset =
+          item.getBoundingClientRect().top -
           viewport.getBoundingClientRect().top;
         viewport.scrollTop += offset - anchor.offset;
       } else {
@@ -374,17 +533,29 @@ export default function ChatPanel({
     const pending = paginationFocusRef.current;
     paginationFocusRef.current = null;
     const activeElement = document.activeElement;
-    const focusWasLost = !activeElement || activeElement === document.body ||
-      activeElement === document.documentElement || activeElement === pending?.button;
+    const focusWasLost =
+      !activeElement ||
+      activeElement === document.body ||
+      activeElement === document.documentElement ||
+      activeElement === pending?.button;
 
     // Restore only a removed pagination control's focus, after scroll correction.
     if (pending && !pending.button.isConnected && focusWasLost) {
-      const target = history.error && !history.requiresSignIn
-        ? retryButtonRef.current
-        : viewport;
+      const target =
+        history.error && !history.requiresSignIn
+          ? retryButtonRef.current
+          : viewport;
       (target || viewport).focus({ preventScroll: true });
     }
-  }, [messages, history.error, history.requiresSignIn, history.userId, busy, selectionKey, contactInfoOpen]);
+  }, [
+    messages,
+    history.error,
+    history.requiresSignIn,
+    history.userId,
+    busy,
+    selectionKey,
+    contactInfoOpen,
+  ]);
 
   const captureScrollAnchor = (viewport) => {
     const bounds = viewport.getBoundingClientRect();
@@ -401,21 +572,29 @@ export default function ChatPanel({
   };
 
   const handleRetry = (event) => {
-    if (busy || history.requiresSignIn || anchorRef.current?.selectionKey === selectionKey) return;
+    if (
+      busy ||
+      history.requiresSignIn ||
+      anchorRef.current?.selectionKey === selectionKey
+    )
+      return;
     const viewport = viewportRef.current;
     if (history.page > 1 && viewport) {
       const button = event.currentTarget;
-      paginationFocusRef.current = document.activeElement === button
-        ? { button, selectionKey }
-        : null;
+      paginationFocusRef.current =
+        document.activeElement === button ? { button, selectionKey } : null;
       captureScrollAnchor(viewport);
     }
     history.retry();
   };
 
   const requestOlder = (viewport) => {
-    if (!canLoadOlder || positionedRef.current !== selectionKey ||
-        anchorRef.current?.selectionKey === selectionKey) return;
+    if (
+      !canLoadOlder ||
+      positionedRef.current !== selectionKey ||
+      anchorRef.current?.selectionKey === selectionKey
+    )
+      return;
 
     // The anchor also guards against duplicate events before the loading render.
     captureScrollAnchor(viewport);
@@ -432,7 +611,8 @@ export default function ChatPanel({
     scrollTopRef.current = top;
     const movingUp = top < previousTop;
     const pendingPage = anchorRef.current?.selectionKey === selectionKey;
-    followBottomRef.current = !(pendingPage && movingUp) &&
+    followBottomRef.current =
+      !(pendingPage && movingUp) &&
       viewport.scrollHeight - viewport.clientHeight - top < 80;
 
     if (pendingPage) {
@@ -445,7 +625,10 @@ export default function ChatPanel({
 
   const requestOlderWithoutOverflow = (viewport) => {
     // An upward gesture on short history may not produce a scroll event.
-    if (viewport.clientHeight > 0 && viewport.scrollHeight <= viewport.clientHeight) {
+    if (
+      viewport.clientHeight > 0 &&
+      viewport.scrollHeight <= viewport.clientHeight
+    ) {
       requestOlder(viewport);
     }
   };
@@ -458,356 +641,824 @@ export default function ChatPanel({
     headingRef.current?.focus({ preventScroll: true });
   };
 
-  const jumpToMessage = (id) => {
+  const jumpToMessage = (id, highlight = false) => {
     if (!window.matchMedia?.("(min-width: 1100px)").matches) {
       flushSync(() => setContactInfoKey(null));
     }
     const viewport = viewportRef.current;
-    const target = Array.from(viewport?.querySelectorAll("[data-message-id]") ?? [])
-      .find((node) => node.dataset.messageId === String(id));
-    if (!target) {
-      return;
-    }
+    const target = Array.from(
+      viewport?.querySelectorAll("[data-message-id]") ?? [],
+    ).find((node) => node.dataset.messageId === String(id));
+    if (!target) return false;
     target.scrollIntoView?.({ block: "center" });
     target.focus({ preventScroll: true });
     scrollTopRef.current = Math.max(0, viewport.scrollTop);
     followBottomRef.current = false;
+    if (highlight) {
+      target.animate?.(
+        [
+          { backgroundColor: "rgb(59 130 246 / 0.27)" },
+          { backgroundColor: "transparent" },
+        ],
+        { duration: 1400 },
+      );
+    }
+    return true;
+  };
+
+  const reply =
+    replySelection?.selectionKey === selectionKey && !session.requiresSignIn
+      ? replySelection
+      : null;
+  if (replySelection && !reply) setReplySelection(null);
+  const replyOriginal =
+    reply && messages.find((message) => message.id === reply.id);
+  const sendReply = async (attachmentIds, operationId, caption, location) => {
+    if (!reply) return onSend(attachmentIds, operationId, caption, location);
+    if (!operationId) {
+      const previous = replyRetryRef.current;
+      operationId =
+        previous?.reply === reply && previous.draft === draft
+          ? previous.operationId
+          : crypto.randomUUID();
+      replyRetryRef.current = { reply, draft, operationId };
+    }
+    const sent = await onSend(
+      attachmentIds,
+      operationId,
+      caption,
+      location,
+      reply.id,
+    );
+    if (sent) {
+      replyRetryRef.current = null;
+      setReplySelection((current) => (current === reply ? null : current));
+    }
+    return sent;
   };
 
   return (
     <div className="relative flex min-h-0 min-w-0 flex-1">
-    <section
-      aria-labelledby={headingId}
-      className={"flex h-full min-h-0 min-w-0 flex-1 flex-col " +
-        (contactInfoOpen ? "invisible min-[1100px]:visible " : "") +
-        (isDark ? "bg-[#080e1c] text-white" : "bg-slate-50 text-slate-900")}
-    >
-      <header
-        className={"flex shrink-0 items-center gap-2 border-b px-3 py-2 sm:gap-3 sm:px-6 sm:py-3 md:h-17 md:py-0 " +
-          (isDark
-            ? "border-[#293854] bg-[#111d31]"
-            : "border-slate-200 bg-white")}
+      <section
+        aria-labelledby={headingId}
+        className={
+          "flex h-full min-h-0 min-w-0 flex-1 flex-col " +
+          (contactInfoOpen ? "invisible min-[1100px]:visible " : "") +
+          (isDark ? "bg-[#080e1c] text-white" : "bg-slate-50 text-slate-900")
+        }
       >
-        {typeof onBack === "function" && (
-          <button
-            type="button"
-            onClick={onBack}
-            aria-label="Back to conversations"
-            className={"flex size-11 shrink-0 items-center justify-center rounded-xl transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-500 md:hidden " +
-              (isDark ? "hover:bg-white/10" : "hover:bg-slate-100")}
-          >
-            <ArrowLeft size={21} aria-hidden="true" />
-          </button>
-        )}
-        <div className="relative flex min-w-0 flex-1 items-center gap-2 rounded-xl sm:gap-3">
-          <button ref={headingRef} type="button" aria-expanded={contactInfoOpen} aria-controls={contactInfoOpen ? contactInfoId : undefined}
-            aria-label={`Contact info for ${displayName}`} onClick={() => contactInfoOpen ? closeContactInfo() : setContactInfoKey(selectionKey)}
-            className="absolute inset-0 rounded-xl focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-500" />
-          <span aria-hidden="true"
-            className={"pointer-events-none z-10 flex size-11 shrink-0 items-center justify-center rounded-full " +
-              (isDark ? "bg-blue-600/20 text-blue-200" : "bg-blue-50 text-blue-700")}>
-            <UserRound size={22} />
-          </span>
-          <div className="pointer-events-none z-10 min-w-0 flex-1">
-            <h2 id={headingId} className="truncate text-base font-semibold">{displayName}</h2>
-            <p role="status"
-              className={"mt-0.5 min-h-4 text-xs [overflow-wrap:anywhere] md:truncate " +
-                (recipientActivity === "Online" ? isDark ? "text-blue-300" : "text-blue-600" : muted)}>
-              {recipientActivity}
-            </p>
-          </div>
-        </div>
-        {typeof onBack === "function" && (
-          <ChatActions key={selectionKey} onClose={onBack} conversation={conversation} contactName={contactName} onAction={onConversationAction} actionBusy={actionBusy} pendingConversationId={pendingConversationId}
-            isBlocked={blocked} blockBusy={blocks?.busy || blocks?.loading}
-            onBlock={() => blocked ? blocks.setBlocked(conversation, false) : onConversationAction("block", conversation)} />
-        )}
-      </header>
-      {session.error && !session.failure?.retryable && !history.requiresSignIn && (
-        <p role="alert" className={"px-4 pb-2 text-xs " + muted}>{session.error}</p>
-      )}
-      {activityError && activityAvailable && (
-        <div className={"flex shrink-0 flex-wrap items-center gap-2 px-4 py-2 text-xs " + muted}>
-          <p role="alert">{activityError}</p>
-          <button type="button" disabled={!activityAvailable}
-            onClick={() => {
-              if (!activityAvailable) return;
-              if (activity.error) activity.retry();
-              if (session.receiptError) session.retryReceipts();
-            }}
-            className="min-h-11 rounded px-2 text-blue-500 focus-visible:outline-2 focus-visible:outline-blue-500 disabled:opacity-50">
-            Retry activity updates
-          </button>
-        </div>
-      )}
-
-      <span role="status" className="sr-only">
-        {history.isLoadingOlder ? "Loading older messages" : ""}
-      </span>
-      <div
-        onScroll={handleScroll}
-        onWheel={(event) => {
-          if (!event.ctrlKey && event.deltaY < 0) requestOlderWithoutOverflow(event.currentTarget);
-        }}
-        onKeyDown={(event) => {
-          const scrollsUp = ["ArrowUp", "PageUp", "Home"].includes(event.key) ||
-            (event.key === " " && event.shiftKey);
-          if (event.target === event.currentTarget && scrollsUp && !event.repeat) {
-            requestOlderWithoutOverflow(event.currentTarget);
+        <header
+          className={
+            "flex shrink-0 items-center gap-2 border-b px-3 py-2 sm:gap-3 sm:px-6 sm:py-3 md:h-17 md:py-0 " +
+            (isDark
+              ? "border-[#293854] bg-[#111d31]"
+              : "border-slate-200 bg-white")
           }
-        }}
-        onTouchStart={(event) => {
-          const touch = event.touches.length === 1 ? event.touches[0] : null;
-          touchStartRef.current = touch && { selectionKey, id: touch.identifier, y: touch.clientY };
-        }}
-        onTouchEnd={(event) => {
-          const start = touchStartRef.current;
-          touchStartRef.current = null;
-          const touch = event.changedTouches[0];
-          if (start?.selectionKey === selectionKey && touch?.identifier === start.id &&
-              touch.clientY - start.y >= 24) {
-            requestOlderWithoutOverflow(event.currentTarget);
-          }
-        }}
-        onTouchCancel={() => { touchStartRef.current = null; }}
-        ref={viewportRef}
-        role="region"
-        aria-label="Message history"
-        aria-busy={busy}
-        tabIndex={0}
-        className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 pt-5 pb-3 focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-blue-500 sm:px-6"
-      >
-        {history.isLoadingOlder && (
-          <div aria-hidden="true" className="pointer-events-none sticky top-0 z-10 flex h-0 justify-center">
-            <span className={"absolute flex size-7 items-center justify-center rounded-full shadow-sm " +
-              (isDark ? "bg-[#18243a] text-blue-300" : "bg-white text-blue-600")}>
-              <LoaderCircle size={16} className="animate-spin motion-reduce:animate-none" />
-            </span>
-          </div>
-        )}
-        {history.isLoading && (
-          <p
-            role="status"
-            className={"flex items-center justify-center gap-3 py-10 text-sm " + muted}
-          >
-            <LoaderCircle
-              size={20}
-              aria-hidden="true"
-              className="animate-spin motion-reduce:animate-none"
+        >
+          {typeof onBack === "function" && (
+            <button
+              type="button"
+              onClick={onBack}
+              aria-label="Back to conversations"
+              className={
+                "flex size-11 shrink-0 items-center justify-center rounded-xl transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-500 md:hidden " +
+                (isDark ? "hover:bg-white/10" : "hover:bg-slate-100")
+              }
+            >
+              <ArrowLeft size={21} aria-hidden="true" />
+            </button>
+          )}
+          <div className="relative flex min-w-0 flex-1 items-center gap-2 rounded-xl sm:gap-3">
+            <button
+              ref={headingRef}
+              type="button"
+              aria-expanded={contactInfoOpen}
+              aria-controls={contactInfoOpen ? contactInfoId : undefined}
+              aria-label={`Contact info for ${displayName}`}
+              onClick={() =>
+                contactInfoOpen
+                  ? closeContactInfo()
+                  : setContactInfoKey(selectionKey)
+              }
+              className="absolute inset-0 rounded-xl focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-500"
             />
-            Loading messages...
+            <span
+              aria-hidden="true"
+              className={
+                "pointer-events-none z-10 flex size-11 shrink-0 items-center justify-center rounded-full " +
+                (isDark
+                  ? "bg-blue-600/20 text-blue-200"
+                  : "bg-blue-50 text-blue-700")
+              }
+            >
+              <UserRound size={22} />
+            </span>
+            <div className="pointer-events-none z-10 min-w-0 flex-1">
+              <h2 id={headingId} className="truncate text-base font-semibold">
+                {displayName}
+              </h2>
+              <p
+                role="status"
+                className={
+                  "mt-0.5 min-h-4 text-xs [overflow-wrap:anywhere] md:truncate " +
+                  (recipientActivity === "Online"
+                    ? isDark
+                      ? "text-blue-300"
+                      : "text-blue-600"
+                    : muted)
+                }
+              >
+                {recipientActivity}
+              </p>
+            </div>
+          </div>
+          {typeof onBack === "function" && (
+            <ChatActions
+              key={selectionKey}
+              onClose={onBack}
+              conversation={conversation}
+              contactName={contactName}
+              onAction={onConversationAction}
+              actionBusy={actionBusy}
+              pendingConversationId={pendingConversationId}
+              isBlocked={blocked}
+              blockBusy={blocks?.busy || blocks?.loading}
+              onBlock={() =>
+                blocked
+                  ? blocks.setBlocked(conversation, false)
+                  : onConversationAction("block", conversation)
+              }
+            />
+          )}
+        </header>
+        {session.error &&
+          !session.failure?.retryable &&
+          !history.requiresSignIn && (
+            <p role="alert" className={"px-4 pb-2 text-xs " + muted}>
+              {session.error}
+            </p>
+          )}
+        {activityError && activityAvailable && (
+          <div
+            className={
+              "flex shrink-0 flex-wrap items-center gap-2 px-4 py-2 text-xs " +
+              muted
+            }
+          >
+            <p role="alert">{activityError}</p>
+            <button
+              type="button"
+              disabled={!activityAvailable}
+              onClick={() => {
+                if (!activityAvailable) return;
+                if (activity.error) activity.retry();
+                if (session.receiptError) session.retryReceipts();
+              }}
+              className="min-h-11 rounded px-2 text-blue-500 focus-visible:outline-2 focus-visible:outline-blue-500 disabled:opacity-50"
+            >
+              Retry activity updates
+            </button>
+          </div>
+        )}
+
+        <span role="status" className="sr-only">
+          {history.isLoadingOlder ? "Loading older messages" : ""}
+        </span>
+        <div
+          onScroll={handleScroll}
+          onWheel={(event) => {
+            if (!event.ctrlKey && event.deltaY < 0)
+              requestOlderWithoutOverflow(event.currentTarget);
+          }}
+          onKeyDown={(event) => {
+            const scrollsUp =
+              ["ArrowUp", "PageUp", "Home"].includes(event.key) ||
+              (event.key === " " && event.shiftKey);
+            if (
+              event.target === event.currentTarget &&
+              scrollsUp &&
+              !event.repeat
+            ) {
+              requestOlderWithoutOverflow(event.currentTarget);
+            }
+          }}
+          onTouchStart={(event) => {
+            const touch = event.touches.length === 1 ? event.touches[0] : null;
+            touchStartRef.current = touch && {
+              selectionKey,
+              id: touch.identifier,
+              y: touch.clientY,
+            };
+          }}
+          onTouchEnd={(event) => {
+            const start = touchStartRef.current;
+            touchStartRef.current = null;
+            const touch = event.changedTouches[0];
+            if (
+              start?.selectionKey === selectionKey &&
+              touch?.identifier === start.id &&
+              touch.clientY - start.y >= 24
+            ) {
+              requestOlderWithoutOverflow(event.currentTarget);
+            }
+          }}
+          onTouchCancel={() => {
+            touchStartRef.current = null;
+          }}
+          ref={viewportRef}
+          role="region"
+          aria-label="Message history"
+          aria-busy={busy}
+          tabIndex={0}
+          className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 pt-5 pb-3 focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-blue-500 sm:px-6"
+        >
+          {history.isLoadingOlder && (
+            <div
+              aria-hidden="true"
+              className="pointer-events-none sticky top-0 z-10 flex h-0 justify-center"
+            >
+              <span
+                className={
+                  "absolute flex size-7 items-center justify-center rounded-full shadow-sm " +
+                  (isDark
+                    ? "bg-[#18243a] text-blue-300"
+                    : "bg-white text-blue-600")
+                }
+              >
+                <LoaderCircle
+                  size={16}
+                  className="animate-spin motion-reduce:animate-none"
+                />
+              </span>
+            </div>
+          )}
+          {history.isLoading && (
+            <p
+              role="status"
+              className={
+                "flex items-center justify-center gap-3 py-10 text-sm " + muted
+              }
+            >
+              <LoaderCircle
+                size={20}
+                aria-hidden="true"
+                className="animate-spin motion-reduce:animate-none"
+              />
+              Loading messages...
+            </p>
+          )}
+
+          {!history.isLoading &&
+            history.error &&
+            (session.status === "connected" || history.requiresSignIn) && (
+              <div className="mb-5 rounded-2xl px-4 py-5 text-center">
+                <p
+                  role="alert"
+                  className={
+                    "text-sm leading-6 " +
+                    (isDark ? "text-red-300" : "text-red-600")
+                  }
+                >
+                  {history.error}
+                </p>
+                {history.requiresSignIn ? (
+                  <p className={"mt-3 text-sm leading-6 " + muted}>
+                    Open your profile menu and choose Logout, then sign in
+                    again. On mobile, use Back to conversations first.
+                  </p>
+                ) : (
+                  <button
+                    ref={retryButtonRef}
+                    type="button"
+                    onClick={handleRetry}
+                    disabled={busy}
+                    className="mt-3 min-h-11 rounded-xl bg-blue-600 px-5 py-2 text-sm font-semibold text-white transition-colors hover:bg-blue-700 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-500 disabled:cursor-wait disabled:opacity-60"
+                  >
+                    Try again
+                  </button>
+                )}
+              </div>
+            )}
+
+          {!busy && !history.error && messages.length === 0 && (
+            <div
+              role="status"
+              className="flex flex-col items-center py-12 text-center"
+            >
+              <MessageCircleMore
+                size={38}
+                aria-hidden="true"
+                className={"mb-4 " + muted}
+              />
+              <h3 className="font-semibold">No messages yet</h3>
+              <p className={"mt-2 text-sm leading-6 " + muted}>
+                This conversation has no messages.
+              </p>
+            </div>
+          )}
+
+          <ol aria-label="Messages" className="space-y-2">
+            {messages.map((message, index) => {
+              const own =
+                Boolean(history.userId) &&
+                message.senderId.toLowerCase() ===
+                  String(history.userId).toLowerCase();
+              const emojiOnly =
+                !message.replyToMessageId && emojiOnlyByMessage[index];
+              const attachmentBatch = message.attachments?.length > 1;
+              const groupedImages =
+                !message.location &&
+                message.attachments?.length > 0 &&
+                message.attachments.every((attachment) =>
+                  attachment.contentType?.startsWith("image/"),
+                );
+              const photoAlbum = groupedImages && attachmentBatch;
+              const mediaSurface = isDark
+                ? "bg-[#111d31] text-slate-100"
+                : "bg-white text-slate-900";
+              const albumSurface = own
+                ? isDark
+                  ? "bg-[#152642] text-slate-100"
+                  : "bg-blue-50 text-slate-900"
+                : mediaSurface;
+              const locationOnly = Boolean(
+                message.location && !message.attachments?.length,
+              );
+              const compactMedia = groupedImages || locationOnly;
+              const receiptStatus = own ? getReceiptStatus(message) : null;
+              const ReceiptIcon = receiptStatus === "Sent" ? Check : CheckCheck;
+              const timestamp = formatMessageTimestamp(message.sentAt);
+              const previousTimestamp =
+                index > 0
+                  ? formatMessageTimestamp(messages[index - 1].sentAt)
+                  : null;
+              // Derive boundaries from the merged list, never from individual pages.
+              const showDate =
+                timestamp && timestamp.dayKey !== previousTimestamp?.dayKey;
+
+              return (
+                <Fragment key={message.id}>
+                  {showDate && (
+                    <li className="flex justify-center py-2">
+                      <time
+                        dateTime={timestamp.dayKey}
+                        className={
+                          "rounded-full border px-3 py-1 text-[11px] font-medium " +
+                          (isDark
+                            ? "border-[#293854] bg-[#111d31] text-slate-300"
+                            : "border-slate-200 bg-slate-100 text-slate-600")
+                        }
+                      >
+                        {timestamp.dayLabel}
+                      </time>
+                    </li>
+                  )}
+                  <li
+                    data-message-id={message.id}
+                    tabIndex={-1}
+                    className={
+                      "group flex rounded-lg focus-visible:outline-2 focus-visible:outline-blue-500 " +
+                      (own ? "justify-end" : "justify-start")
+                    }
+                  >
+                    <div
+                      className={
+                        "min-w-0 " +
+                        (locationOnly
+                          ? "w-72 "
+                          : attachmentBatch
+                            ? "w-84 "
+                            : "") +
+                        (compactMedia
+                          ? "max-w-[min(90%,24rem)] sm:max-w-[min(80%,24rem)] lg:max-w-[min(70%,24rem)]"
+                          : "max-w-[90%] sm:max-w-[80%] lg:max-w-[70%]") +
+                        (photoAlbum
+                          ? ` rounded-xl border ${imageBorder} ${albumSurface}`
+                          : "")
+                      }
+                    >
+                      <div
+                        data-message-bubble
+                        className={
+                          compactMedia
+                            ? `${locationOnly || attachmentBatch ? "w-full" : "w-fit"} relative min-w-0 max-w-full ${own ? "ml-auto" : ""} ${photoAlbum ? "" : `rounded-xl border ${imageBorder} ${mediaSurface}`}`
+                            : `${attachmentBatch ? "w-full" : "w-fit"} flex min-w-0 max-w-full items-start gap-1 ` +
+                              (emojiOnly
+                                ? ""
+                                : "rounded-2xl px-3 py-2 shadow-sm " +
+                                  (own
+                                    ? "rounded-br-md bg-blue-600 text-white"
+                                    : isDark
+                                      ? "rounded-bl-md bg-[#1b2b45] text-slate-100"
+                                      : "rounded-bl-md border border-slate-200 bg-white text-slate-900"))
+                        }
+                      >
+                        <div
+                          className={
+                            compactMedia
+                              ? "min-w-0 overflow-hidden rounded-xl"
+                              : "min-w-0 flex-1"
+                          }
+                        >
+                          <span className="sr-only">
+                            {own ? "You" : displayName}:{" "}
+                          </span>
+                          {!message.isDeletedForEveryone &&
+                            message.replyToMessageId && (
+                              <div className={compactMedia ? "p-2" : "mb-1"}>
+                                <ReplyQuote
+                                  preview={message.replyPreview}
+                                  userId={session.userId}
+                                  onJump={
+                                    message.replyPreview?.senderId
+                                      ? () => {
+                                          setReplyNotice(
+                                            jumpToMessage(
+                                              message.replyToMessageId,
+                                              true,
+                                            )
+                                              ? null
+                                              : message.id,
+                                          );
+                                        }
+                                      : undefined
+                                  }
+                                />
+                                {replyNotice === message.id && (
+                                  <span role="status" className="text-xs">
+                                    Message unavailable
+                                  </span>
+                                )}
+                              </div>
+                            )}
+                          <MessageAttachments
+                            attachments={message.attachments}
+                            groupedImages={groupedImages}
+                            imageBorder={imageBorder}
+                            messageLayout
+                            incomingImages={!own}
+                          />
+                          <MessageLocation
+                            location={message.location}
+                            embedded={locationOnly}
+                          />
+                          {/* Keep long captions within the intrinsic width of the image frame. */}
+                          {message.text && (
+                            <p
+                              className={
+                                "chat-flag-text whitespace-pre-wrap [overflow-wrap:anywhere] " +
+                                (emojiOnly
+                                  ? "text-3xl leading-tight sm:text-4xl"
+                                  : "text-sm leading-5") +
+                                (groupedImages
+                                  ? " px-2 py-1.5 [contain:inline-size]"
+                                  : locationOnly
+                                    ? " px-2.5 py-1.5"
+                                    : "")
+                              }
+                            >
+                              {message.text}
+                            </p>
+                          )}
+                        </div>
+                        <button
+                          type="button"
+                          id={`message-menu-trigger-${message.id}`}
+                          aria-label={`Actions for message${message.text ? `: ${message.text.slice(0, 80)}` : ""}`}
+                          aria-haspopup="menu"
+                          aria-expanded={messageMenu?.id === message.id}
+                          onClick={(event) =>
+                            toggleMessageMenu(event, message, own)
+                          }
+                          className={
+                            (compactMedia
+                              ? "absolute right-1 top-1 z-10 bg-black/60 text-white hover:bg-black/80 "
+                              : "-mr-1 -mt-1 bg-black/10 text-current hover:bg-black/20 ") +
+                            "flex size-7 shrink-0 items-center justify-center self-start rounded-full opacity-0 shadow-sm transition-opacity duration-150 focus-visible:opacity-100 focus-visible:outline-2 focus-visible:outline-blue-400 group-hover:opacity-100 group-focus-within:opacity-100 [@media(hover:none)]:opacity-100 motion-reduce:transition-none"
+                          }
+                        >
+                          <ChevronDown size={15} aria-hidden="true" />
+                        </button>
+                      </div>
+                      <div
+                        className={
+                          "flex min-w-0 flex-wrap items-center justify-end gap-1 text-[11px] " +
+                          (photoAlbum ? "px-2 pb-1 " : "mt-1 px-1 ") +
+                          muted
+                        }
+                      >
+                        {message.editedAt && (
+                          <span className="mr-auto">Edited</span>
+                        )}
+                        {timestamp ? (
+                          <time
+                            dateTime={timestamp.iso}
+                            title={timestamp.full}
+                            aria-label={timestamp.full}
+                          >
+                            {timestamp.label}
+                          </time>
+                        ) : (
+                          <span>Time unavailable</span>
+                        )}
+                        {own && (
+                          <span
+                            title={receiptStatus}
+                            className={
+                              "inline-flex w-4 shrink-0 items-center justify-center " +
+                              (receiptStatus === "Read"
+                                ? isDark
+                                  ? "text-blue-400"
+                                  : "text-blue-600"
+                                : muted)
+                            }
+                          >
+                            <span className="sr-only">{receiptStatus}</span>
+                            <ReceiptIcon size={15} aria-hidden="true" />
+                          </span>
+                        )}
+                      </div>
+                    </div>
+                  </li>
+                </Fragment>
+              );
+            })}
+          </ol>
+        </div>
+        {/* Reserve room so the typing bubble cannot move the history or composer. */}
+        <div
+          role="status"
+          className="flex h-7 shrink-0 items-center px-4 sm:px-6"
+        >
+          {showTyping && (
+            <>
+              <span className="sr-only">{displayName} is typing</span>
+              <span
+                aria-hidden="true"
+                className={
+                  "inline-flex items-center gap-1.5 rounded-full rounded-bl-md px-2.5 py-2 " +
+                  (isDark
+                    ? "bg-[#1b2b45] text-slate-400"
+                    : "border border-slate-200 bg-white text-slate-500")
+                }
+              >
+                <span className="size-1.5 animate-bounce rounded-full bg-current motion-reduce:animate-none" />
+                <span className="size-1.5 animate-bounce rounded-full bg-current [animation-delay:120ms] motion-reduce:animate-none" />
+                <span className="size-1.5 animate-bounce rounded-full bg-current [animation-delay:240ms] motion-reduce:animate-none" />
+              </span>
+            </>
+          )}
+        </div>
+        {blocked ? (
+          <div className="shrink-0 border-t border-slate-500/20 p-4 text-center">
+            <p className={`mb-2 text-sm ${muted}`}>You blocked this contact.</p>
+            <button
+              type="button"
+              disabled={blocks.busy}
+              onClick={() => blocks.setBlocked(conversation, false)}
+              className="min-h-11 rounded-xl bg-blue-600 px-5 py-2 font-semibold text-white hover:bg-blue-700 focus-visible:outline-2 focus-visible:outline-blue-500 disabled:opacity-50"
+            >
+              Unblock User
+            </button>
+          </div>
+        ) : (
+          <MessageComposer
+            key={conversation.conversationId}
+            conversationId={conversation.conversationId}
+            value={activeEdit ? editText : draft}
+            onChange={
+              activeEdit
+                ? (text) => {
+                    setEditText(text);
+                    setEditError("");
+                  }
+                : onDraftChange
+            }
+            onSend={sendReply}
+            reply={reply}
+            replyPreview={replyOriginal && previewFromMessage(replyOriginal)}
+            onCancelReply={() => setReplySelection(null)}
+            userId={session.userId}
+            editing={activeEdit}
+            onSaveEdit={saveEdit}
+            onCancelEdit={cancelEdit}
+            onTypingInput={onTypingInput}
+            stopTyping={stopTyping}
+            pending={activeEdit ? editBusy : Boolean(session.sending?.pending)}
+            disabled={
+              blocks?.loading ||
+              blocks?.busy ||
+              session.status !== "connected" ||
+              session.requiresSignIn ||
+              busy ||
+              Boolean(history.error)
+            }
+            error={
+              activeEdit
+                ? editError
+                : session.sending?.conversationId ===
+                    conversation.conversationId
+                  ? session.sending.error
+                  : ""
+            }
+          />
+        )}
+        {blocks?.error && (
+          <p role="alert" className="px-4 py-2 text-sm">
+            {blocks.error}{" "}
+            <button
+              type="button"
+              className="min-h-11 underline"
+              onClick={blocks.retry}
+            >
+              Retry
+            </button>
           </p>
         )}
-
-        {!history.isLoading && history.error && (session.status === "connected" || history.requiresSignIn) && (
-          <div className="mb-5 rounded-2xl px-4 py-5 text-center">
-            <p
-              role="alert"
-              className={"text-sm leading-6 " +
-                (isDark ? "text-red-300" : "text-red-600")}
+        {messageMenu &&
+          createPortal(
+            <div
+              ref={messageMenuRef}
+              role="menu"
+              aria-labelledby={`message-menu-trigger-${messageMenu.id}`}
+              style={{
+                left: messageMenu.left,
+                top: messageMenu.top,
+                maxHeight: messageMenu.maxHeight,
+              }}
+              className={`fixed z-[100] w-48 max-w-[calc(100vw-1rem)] overflow-y-auto rounded-xl border p-1 shadow-xl transition-[opacity,transform] duration-150 ease-out motion-reduce:transition-none ${messageMenu.visible ? "scale-100 opacity-100" : "scale-95 opacity-0"} ${isDark ? "border-[#293854] bg-[#111d31] text-slate-200" : "border-slate-200 bg-white text-slate-700"}`}
             >
-              {history.error}
-            </p>
-            {history.requiresSignIn ? (
-              <p className={"mt-3 text-sm leading-6 " + muted}>
-                Open your profile menu and choose Logout, then sign in again.
-                On mobile, use Back to conversations first.
-              </p>
-            ) : (
-              <button
-                ref={retryButtonRef}
-                type="button"
-                onClick={handleRetry}
-                disabled={busy}
-                className="mt-3 min-h-11 rounded-xl bg-blue-600 px-5 py-2 text-sm font-semibold text-white transition-colors hover:bg-blue-700 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-500 disabled:cursor-wait disabled:opacity-60"
-              >
-                Try again
-              </button>
-            )}
-          </div>
-        )}
-
-        {!busy && !history.error && messages.length === 0 && (
-          <div role="status" className="flex flex-col items-center py-12 text-center">
-            <MessageCircleMore size={38} aria-hidden="true" className={"mb-4 " + muted} />
-            <h3 className="font-semibold">No messages yet</h3>
-            <p className={"mt-2 text-sm leading-6 " + muted}>
-              This conversation has no messages.
-            </p>
-          </div>
-        )}
-
-        <ol aria-label="Messages" className="space-y-2">
-          {messages.map((message, index) => {
-            const own = Boolean(history.userId) &&
-              message.senderId.toLowerCase() === String(history.userId).toLowerCase();
-            const emojiOnly = emojiOnlyByMessage[index];
-            const attachmentBatch = message.attachments?.length > 1;
-            const groupedImages = !message.location && message.attachments?.length > 0 &&
-              message.attachments.every(attachment => attachment.contentType?.startsWith("image/"));
-            const photoAlbum = groupedImages && attachmentBatch;
-            const mediaSurface = isDark ? "bg-[#111d31] text-slate-100" : "bg-white text-slate-900";
-            const albumSurface = own ? (isDark ? "bg-[#152642] text-slate-100" : "bg-blue-50 text-slate-900") : mediaSurface;
-            const locationOnly = Boolean(message.location && !message.attachments?.length);
-            const compactMedia = groupedImages || locationOnly;
-            const receiptStatus = own ? getReceiptStatus(message) : null;
-            const ReceiptIcon = receiptStatus === "Sent" ? Check : CheckCheck;
-            const timestamp = formatMessageTimestamp(message.sentAt);
-            const previousTimestamp = index > 0
-              ? formatMessageTimestamp(messages[index - 1].sentAt) : null;
-            // Derive boundaries from the merged list, never from individual pages.
-            const showDate = timestamp && timestamp.dayKey !== previousTimestamp?.dayKey;
-
-            return (
-              <Fragment key={message.id}>
-                {showDate && (
-                  <li className="flex justify-center py-2">
-                    <time dateTime={timestamp.dayKey}
-                      className={"rounded-full border px-3 py-1 text-[11px] font-medium " +
-                        (isDark ? "border-[#293854] bg-[#111d31] text-slate-300" :
-                          "border-slate-200 bg-slate-100 text-slate-600")}>
-                      {timestamp.dayLabel}
-                    </time>
-                  </li>
+              {menuMessage &&
+                messages.some(
+                  (message) =>
+                    message.id === menuMessage.id &&
+                    !message.isDeletedForEveryone,
+                ) &&
+                !blocked &&
+                !activeEdit &&
+                !session.sending?.pending &&
+                session.status === "connected" &&
+                !session.requiresSignIn && (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setMessageMenu(null);
+                      setReplySelection({ id: menuMessage.id, selectionKey });
+                    }}
+                    className="flex min-h-10 w-full items-center gap-2 rounded-lg px-3 text-left text-sm hover:bg-slate-500/10 focus-visible:outline-2 focus-visible:outline-blue-500"
+                  >
+                    <Reply size={15} aria-hidden="true" /> Reply
+                  </button>
                 )}
-                <li data-message-id={message.id} tabIndex={-1}
-                  className={"group flex rounded-lg focus-visible:outline-2 focus-visible:outline-blue-500 " + (own ? "justify-end" : "justify-start")}>
-                  <div className={"min-w-0 " + (locationOnly ? "w-72 " : attachmentBatch ? "w-84 " : "") + (compactMedia
-                    ? "max-w-[min(90%,24rem)] sm:max-w-[min(80%,24rem)] lg:max-w-[min(70%,24rem)]"
-                    : "max-w-[90%] sm:max-w-[80%] lg:max-w-[70%]") +
-                    (photoAlbum ? ` rounded-xl border ${imageBorder} ${albumSurface}` : "")}>
-                    <div data-message-bubble className={compactMedia
-                      ? `${locationOnly || attachmentBatch ? "w-full" : "w-fit"} relative min-w-0 max-w-full ${own ? "ml-auto" : ""} ${photoAlbum ? "" : `rounded-xl border ${imageBorder} ${mediaSurface}`}`
-                      : `${attachmentBatch ? "w-full" : "w-fit"} flex min-w-0 max-w-full items-start gap-1 ` +
-                      (emojiOnly ? "" : "rounded-2xl px-3 py-2 shadow-sm " +
-                        (own ? "rounded-br-md bg-blue-600 text-white" :
-                          isDark ? "rounded-bl-md bg-[#1b2b45] text-slate-100" :
-                            "rounded-bl-md border border-slate-200 bg-white text-slate-900"))}>
-                      <div className={compactMedia ? "min-w-0 overflow-hidden rounded-xl" : "min-w-0 flex-1"}>
-                        <span className="sr-only">{own ? "You" : displayName}: </span>
-                        <MessageAttachments attachments={message.attachments} groupedImages={groupedImages} imageBorder={imageBorder} messageLayout incomingImages={!own} />
-                        <MessageLocation location={message.location} embedded={locationOnly} />
-                        {/* Keep long captions within the intrinsic width of the image frame. */}
-                        {message.text && <p className={"chat-flag-text whitespace-pre-wrap [overflow-wrap:anywhere] " +
-                          (emojiOnly ? "text-3xl leading-tight sm:text-4xl" : "text-sm leading-5") +
-                          (groupedImages ? " px-2 py-1.5 [contain:inline-size]" : locationOnly ? " px-2.5 py-1.5" : "")}>
-                          {message.text}
-                        </p>}
-                      </div>
-                      <button type="button"
-                        id={`message-menu-trigger-${message.id}`}
-                        aria-label={`Actions for message${message.text ? `: ${message.text.slice(0, 80)}` : ""}`}
-                        aria-haspopup="menu" aria-expanded={messageMenu?.id === message.id}
-                        onClick={(event) => toggleMessageMenu(event, message, own)}
-                        className={(compactMedia
-                          ? "absolute right-1 top-1 z-10 bg-black/60 text-white hover:bg-black/80 "
-                          : "-mr-1 -mt-1 bg-black/10 text-current hover:bg-black/20 ") +
-                          "flex size-7 shrink-0 items-center justify-center self-start rounded-full opacity-0 shadow-sm transition-opacity duration-150 focus-visible:opacity-100 focus-visible:outline-2 focus-visible:outline-blue-400 group-hover:opacity-100 group-focus-within:opacity-100 [@media(hover:none)]:opacity-100 motion-reduce:transition-none"}>
-                        <ChevronDown size={15} aria-hidden="true" />
-                      </button>
-                    </div>
-                    <div className={"flex min-w-0 flex-wrap items-center justify-end gap-1 text-[11px] " +
-                      (photoAlbum ? "px-2 pb-1 " : "mt-1 px-1 ") + muted}>
-                      {message.editedAt && <span className="mr-auto">Edited</span>}
-                      {timestamp ? (
-                        <time dateTime={timestamp.iso} title={timestamp.full} aria-label={timestamp.full}>
-                          {timestamp.label}
-                        </time>
-                      ) : <span>Time unavailable</span>}
-                      {own && (
-                        <span title={receiptStatus}
-                          className={"inline-flex w-4 shrink-0 items-center justify-center " +
-                            (receiptStatus === "Read"
-                              ? isDark ? "text-blue-400" : "text-blue-600"
-                              : muted)}>
-                          <span className="sr-only">{receiptStatus}</span>
-                          <ReceiptIcon size={15} aria-hidden="true" />
-                        </span>
-                      )}
-                    </div>
-                  </div>
-                </li>
-              </Fragment>
-            );
-          })}
-        </ol>
-      </div>
-      {/* Reserve room so the typing bubble cannot move the history or composer. */}
-      <div role="status" className="flex h-7 shrink-0 items-center px-4 sm:px-6">
-        {showTyping && (
-          <>
-            <span className="sr-only">{displayName} is typing</span>
-            <span aria-hidden="true"
-              className={"inline-flex items-center gap-1.5 rounded-full rounded-bl-md px-2.5 py-2 " +
-                (isDark ? "bg-[#1b2b45] text-slate-400" : "border border-slate-200 bg-white text-slate-500")}>
-              <span className="size-1.5 animate-bounce rounded-full bg-current motion-reduce:animate-none" />
-              <span className="size-1.5 animate-bounce rounded-full bg-current [animation-delay:120ms] motion-reduce:animate-none" />
-              <span className="size-1.5 animate-bounce rounded-full bg-current [animation-delay:240ms] motion-reduce:animate-none" />
-            </span>
-          </>
+              {canEditMenuMessage && (
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    setMessageMenu(null);
+                    beginEdit(menuMessage);
+                  }}
+                  className="flex min-h-10 w-full items-center gap-2 rounded-lg px-3 text-left text-sm hover:bg-slate-500/10 focus-visible:outline-2 focus-visible:outline-blue-500"
+                >
+                  <Pencil size={15} aria-hidden="true" /> Edit
+                </button>
+              )}
+              {canEditMenuMessage && (
+                <div
+                  role="separator"
+                  className="my-1 border-t border-slate-500/20"
+                />
+              )}
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  setMessageMenu(null);
+                  requestDelete(menuMessage, false, messageMenu.anchor);
+                }}
+                className="flex min-h-10 w-full items-center gap-2 rounded-lg px-3 text-left text-sm hover:bg-slate-500/10 focus-visible:outline-2 focus-visible:outline-blue-500"
+              >
+                <Trash2 size={15} aria-hidden="true" /> Delete for Me
+              </button>
+              {canDeleteForEveryone && (
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    setMessageMenu(null);
+                    requestDelete(menuMessage, true, messageMenu.anchor);
+                  }}
+                  className="flex min-h-10 w-full items-center gap-2 rounded-lg px-3 text-left text-sm hover:bg-slate-500/10 focus-visible:outline-2 focus-visible:outline-blue-500"
+                >
+                  <Trash2 size={15} aria-hidden="true" /> Delete for Everyone
+                </button>
+              )}
+            </div>,
+            document.body,
+          )}
+        {deleteDialog && (
+          <div
+            className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4"
+            role="presentation"
+          >
+            <div
+              ref={deleteDialogRef}
+              role="dialog"
+              tabIndex={-1}
+              aria-modal="true"
+              aria-labelledby="delete-message-title"
+              onKeyDown={(event) => {
+                if (event.key !== "Tab") return;
+                const controls = [
+                  ...deleteDialogRef.current.querySelectorAll(
+                    "button:not(:disabled)",
+                  ),
+                ];
+                if (!controls.length) {
+                  event.preventDefault();
+                  deleteDialogRef.current.focus();
+                  return;
+                }
+                if (event.shiftKey && document.activeElement === controls[0]) {
+                  event.preventDefault();
+                  controls.at(-1)?.focus();
+                } else if (
+                  !event.shiftKey &&
+                  document.activeElement === controls.at(-1)
+                ) {
+                  event.preventDefault();
+                  controls[0]?.focus();
+                }
+              }}
+              className={`w-full max-w-sm rounded-2xl border p-5 shadow-2xl ${isDark ? "border-[#293854] bg-[#111d31] text-white" : "border-slate-200 bg-white text-slate-900"}`}
+            >
+              <h2 id="delete-message-title" className="text-lg font-semibold">
+                {deleteDialog.everyone
+                  ? "Delete for everyone?"
+                  : "Delete for me?"}
+              </h2>
+              <p className="mt-3 text-sm leading-6 opacity-80">
+                {deleteDialog.everyone
+                  ? "This message and its attachments will be replaced by a deletion notice for both participants."
+                  : "This message and its attachments will disappear from your view only. The other participant will keep them."}
+              </p>
+              {deleteError && (
+                <p role="alert" className="mt-3 text-sm text-red-500">
+                  {deleteError}
+                </p>
+              )}
+              <div className="mt-5 flex justify-end gap-2">
+                <button
+                  ref={deleteCancelRef}
+                  type="button"
+                  disabled={deleteBusy}
+                  onClick={closeDelete}
+                  className="min-h-11 rounded-xl px-4 text-sm focus-visible:outline-2 focus-visible:outline-blue-500"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  disabled={deleteBusy}
+                  onClick={confirmDelete}
+                  className="min-h-11 rounded-xl bg-red-600 px-4 text-sm font-semibold text-white focus-visible:outline-2 focus-visible:outline-blue-500 disabled:opacity-60"
+                >
+                  {deleteBusy ? "Deleting…" : "Delete"}
+                </button>
+              </div>
+            </div>
+          </div>
         )}
-      </div>
-      {blocked ? <div className="shrink-0 border-t border-slate-500/20 p-4 text-center">
-        <p className={`mb-2 text-sm ${muted}`}>You blocked this contact.</p>
-        <button type="button" disabled={blocks.busy} onClick={() => blocks.setBlocked(conversation, false)}
-          className="min-h-11 rounded-xl bg-blue-600 px-5 py-2 font-semibold text-white hover:bg-blue-700 focus-visible:outline-2 focus-visible:outline-blue-500 disabled:opacity-50">Unblock User</button>
-      </div> : <MessageComposer key={conversation.conversationId} conversationId={conversation.conversationId}
-        value={activeEdit ? editText : draft}
-        onChange={activeEdit ? (text) => { setEditText(text); setEditError(""); } : onDraftChange}
-        onSend={onSend} editing={activeEdit} onSaveEdit={saveEdit} onCancelEdit={cancelEdit}
-        onTypingInput={onTypingInput} stopTyping={stopTyping}
-        pending={activeEdit ? editBusy : Boolean(session.sending?.pending)}
-        disabled={blocks?.loading || blocks?.busy || session.status !== "connected" || session.requiresSignIn || busy || Boolean(history.error)}
-        error={activeEdit ? editError : session.sending?.conversationId === conversation.conversationId ? session.sending.error : ""} />}
-      {blocks?.error && <p role="alert" className="px-4 py-2 text-sm">{blocks.error} <button type="button" className="min-h-11 underline" onClick={blocks.retry}>Retry</button></p>}
-      {messageMenu && createPortal(
-        <div ref={messageMenuRef} role="menu" aria-labelledby={`message-menu-trigger-${messageMenu.id}`}
-          style={{ left: messageMenu.left, top: messageMenu.top, maxHeight: messageMenu.maxHeight }}
-          className={`fixed z-[100] w-48 max-w-[calc(100vw-1rem)] overflow-y-auto rounded-xl border p-1 shadow-xl transition-[opacity,transform] duration-150 ease-out motion-reduce:transition-none ${messageMenu.visible ? "scale-100 opacity-100" : "scale-95 opacity-0"} ${isDark ? "border-[#293854] bg-[#111d31] text-slate-200" : "border-slate-200 bg-white text-slate-700"}`}>
-          {canEditMenuMessage && <button type="button" role="menuitem"
-            onClick={() => { setMessageMenu(null); beginEdit(menuMessage); }}
-            className="flex min-h-10 w-full items-center gap-2 rounded-lg px-3 text-left text-sm hover:bg-slate-500/10 focus-visible:outline-2 focus-visible:outline-blue-500">
-            <Pencil size={15} aria-hidden="true" /> Edit
-          </button>}
-          {canEditMenuMessage && <div role="separator" className="my-1 border-t border-slate-500/20" />}
-          <button type="button" role="menuitem"
-            onClick={() => { setMessageMenu(null); requestDelete(menuMessage, false, messageMenu.anchor); }}
-            className="flex min-h-10 w-full items-center gap-2 rounded-lg px-3 text-left text-sm hover:bg-slate-500/10 focus-visible:outline-2 focus-visible:outline-blue-500">
-            <Trash2 size={15} aria-hidden="true" /> Delete for Me
-          </button>
-          {canDeleteForEveryone && <button type="button" role="menuitem"
-            onClick={() => { setMessageMenu(null); requestDelete(menuMessage, true, messageMenu.anchor); }}
-            className="flex min-h-10 w-full items-center gap-2 rounded-lg px-3 text-left text-sm hover:bg-slate-500/10 focus-visible:outline-2 focus-visible:outline-blue-500">
-            <Trash2 size={15} aria-hidden="true" /> Delete for Everyone
-          </button>}
-        </div>, document.body,
-      )}
-      {deleteDialog && <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4" role="presentation">
-        <div ref={deleteDialogRef} role="dialog" tabIndex={-1} aria-modal="true" aria-labelledby="delete-message-title"
-          onKeyDown={(event) => {
-            if (event.key !== "Tab") return;
-            const controls = [...deleteDialogRef.current.querySelectorAll("button:not(:disabled)")];
-            if (!controls.length) { event.preventDefault(); deleteDialogRef.current.focus(); return; }
-            if (event.shiftKey && document.activeElement === controls[0]) { event.preventDefault(); controls.at(-1)?.focus(); }
-            else if (!event.shiftKey && document.activeElement === controls.at(-1)) { event.preventDefault(); controls[0]?.focus(); }
+      </section>
+      {contactInfoOpen && (
+        <ContactInfoPanel
+          key={selectionKey}
+          id={contactInfoId}
+          conversation={conversation}
+          displayName={displayName}
+          contactName={contactName}
+          onSaveContactName={onSaveContactName}
+          history={history}
+          isDark={isDark}
+          actionBusy={actionBusy}
+          blocked={blocked}
+          blockBusy={blocks?.busy || blocks?.loading}
+          blockError={blocks?.error}
+          onAction={
+            onConversationAction &&
+            ((action) => onConversationAction(action, conversation))
+          }
+          onUnblock={() => blocks?.setBlocked(conversation, false)}
+          onBack={onBack}
+          onLoadOlder={() => {
+            if (viewportRef.current) requestOlder(viewportRef.current);
           }}
-          className={`w-full max-w-sm rounded-2xl border p-5 shadow-2xl ${isDark ? "border-[#293854] bg-[#111d31] text-white" : "border-slate-200 bg-white text-slate-900"}`}>
-          <h2 id="delete-message-title" className="text-lg font-semibold">{deleteDialog.everyone ? "Delete for everyone?" : "Delete for me?"}</h2>
-          <p className="mt-3 text-sm leading-6 opacity-80">{deleteDialog.everyone ? "This message and its attachments will be replaced by a deletion notice for both participants." : "This message and its attachments will disappear from your view only. The other participant will keep them."}</p>
-          {deleteError && <p role="alert" className="mt-3 text-sm text-red-500">{deleteError}</p>}
-          <div className="mt-5 flex justify-end gap-2"><button ref={deleteCancelRef} type="button" disabled={deleteBusy} onClick={closeDelete} className="min-h-11 rounded-xl px-4 text-sm focus-visible:outline-2 focus-visible:outline-blue-500">Cancel</button><button type="button" disabled={deleteBusy} onClick={confirmDelete} className="min-h-11 rounded-xl bg-red-600 px-4 text-sm font-semibold text-white focus-visible:outline-2 focus-visible:outline-blue-500 disabled:opacity-60">{deleteBusy ? "Deleting…" : "Delete"}</button></div>
-        </div>
-      </div>}
-    </section>
-    {contactInfoOpen && (
-      <ContactInfoPanel key={selectionKey} id={contactInfoId} conversation={conversation} displayName={displayName}
-        contactName={contactName} onSaveContactName={onSaveContactName} history={history} isDark={isDark}
-        actionBusy={actionBusy} blocked={blocked} blockBusy={blocks?.busy || blocks?.loading} blockError={blocks?.error}
-        onAction={onConversationAction && ((action) => onConversationAction(action, conversation))}
-        onUnblock={() => blocks?.setBlocked(conversation, false)} onBack={onBack}
-        onLoadOlder={() => { if (viewportRef.current) requestOlder(viewportRef.current); }}
-        onRetryHistory={handleRetry} onJumpToMessage={jumpToMessage} onClose={closeContactInfo} />
-    )}
+          onRetryHistory={handleRetry}
+          onJumpToMessage={jumpToMessage}
+          onClose={closeContactInfo}
+        />
+      )}
     </div>
   );
 }
