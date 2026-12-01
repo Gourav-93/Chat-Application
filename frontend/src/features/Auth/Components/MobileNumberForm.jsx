@@ -22,7 +22,7 @@ const COUNTRY_CODE = "+91";
 // Indian mobile numbers contain 10 digits and start with 6-9.
 const MOBILE_REGEX = /^[6-9]\d{9}$/;
 
-export default function MobileNumberForm({ onOtpSent }) {
+export default function MobileNumberForm({ onOtpSent, logoutReason  }) {
   const [mobileNumber, setMobileNumber] = useState("");
   const [error, setError] = useState("");
   const [isLoading, setIsLoading] = useState(false);
@@ -85,6 +85,11 @@ export default function MobileNumberForm({ onOtpSent }) {
           Enter your number to continue
         </p>
       </div>
+      {logoutReason && (
+        <p role="status" className="mb-4 text-sm text-blue-200">
+          {logoutReason}
+        </p>
+      )}
 
       <form onSubmit={handleSubmit} noValidate>
         <label
