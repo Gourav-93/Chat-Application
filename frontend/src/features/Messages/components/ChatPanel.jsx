@@ -127,9 +127,7 @@ export default function ChatPanel({
   const selectionKey = conversation
     ? conversation.conversationId + ":" + (selection.generation ?? 0)
     : null;
-  const mobile = conversation?.otherUserMobileNumber?.trim() || "";
-  const displayName = getDisplayName(conversation?.otherUserName, mobile);
-  const showMobile = Boolean(mobile && mobile !== displayName);
+  const displayName = getDisplayName(conversation?.otherUserName);
   const messages = history.messages;
   const emojiOnlyByMessage = useMemo(() => messages.map(({ text, attachments, location }) =>
     !location && !attachments?.length && isEmojiOnly(text ?? ""),
@@ -487,15 +485,10 @@ export default function ChatPanel({
             id={headingId}
             ref={headingRef}
             tabIndex={-1}
-            title={showMobile ? displayName + " (" + mobile + ")" : displayName}
+            title={displayName}
             className="flex min-w-0 items-baseline gap-1.5 rounded text-base font-semibold focus-visible:outline-2 focus-visible:outline-blue-500"
           >
             <span className="min-w-0 truncate">{displayName}</span>
-            {showMobile && (
-              <span className={"min-w-0 max-w-[60%] shrink-0 truncate text-xs font-normal " + muted}>
-                ({mobile})
-              </span>
-            )}
           </h2>
           <p role="status" title={recipientActivity ?? undefined}
             className={"mt-0.5 min-h-4 text-xs [overflow-wrap:anywhere] md:truncate " +
