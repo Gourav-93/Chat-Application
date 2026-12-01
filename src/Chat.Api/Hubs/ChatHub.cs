@@ -25,8 +25,11 @@ public partial class ChatHub : Hub
         IPresenceService presenceService,
         IConversationService conversationService,
         ActiveSessionValidator activeSessions,
-SessionConnectionManager sessionConnections, PrivacyService privacy, PrivacyAccessStore privacyAccess, PrivacyRealtime privateEvents,
-ILogger<ChatHub> logger)
+        SessionConnectionManager sessionConnections, 
+        PrivacyService privacy, 
+        PrivacyAccessStore privacyAccess, 
+        PrivacyRealtime privateEvents,
+    ILogger<ChatHub> logger)
     {
         _chatService = chatService;
         _presenceService = presenceService;
@@ -47,7 +50,7 @@ ILogger<ChatHub> logger)
 
         // Add connection to the authenticated user's group.
         var sessionIdValue = Context.User?
-    .FindFirst("sid")?.Value;
+            .FindFirst("sid")?.Value;
 
         if (!Guid.TryParse(sessionIdValue, out var sessionId))
         {
