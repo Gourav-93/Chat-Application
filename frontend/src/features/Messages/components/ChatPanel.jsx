@@ -10,11 +10,12 @@
 
 import { Fragment, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal, flushSync } from "react-dom";
-import { ArrowLeft, Check, CheckCheck, ChevronDown, LoaderCircle, MessageCircleMore, Pencil, Plus, Reply, Smile, Trash2, UserRound, X } from "lucide-react";
+import { ArrowLeft, Check, CheckCheck, ChevronDown, Info, LoaderCircle, MessageCircleMore, Pencil, Plus, Reply, Smile, Trash2, UserRound, X } from "lucide-react";
 import { ThemeContext } from "../../../app/ThemeContext";
 import emojiRegex from "emoji-regex";
 import { getDisplayName } from "../../../shared/lib/displayIdentity";
 import ContactInfoPanel from "./ContactInfoPanel";
+import MessageInfoPanel from "./MessageInfoPanel";
 import MessageComposer from "./MessageComposer";
 import ReplyQuote from "./ReplyQuote";
 import { previewFromMessage } from "./replyPreview";
@@ -100,6 +101,8 @@ export default function ChatPanel({
   const [editError, setEditError] = useState("");
   const [editBusy, setEditBusy] = useState(false);
   const [messageMenu, setMessageMenu] = useState(null);
+  const [touchMessageId, setTouchMessageId] = useState(null);
+  const [messageInfoSelection, setMessageInfoSelection] = useState(null);
   const [reactionTarget, setReactionTarget] = useState(null);
   const [reactionError, setReactionError] = useState("");
   const [reactionDialog, setReactionDialog] = useState(null);
@@ -147,6 +150,7 @@ export default function ChatPanel({
   }, []);
 
   const conversation = selection?.conversation;
+  const messages = history.messages;
   const selectionKey = conversation
     ? conversation.conversationId + ":" + (selection.generation ?? 0)
     : null;
@@ -174,7 +178,13 @@ export default function ChatPanel({
   }, [reactionTarget]);
   const displayName = contactName || getDisplayName(conversation?.otherUserName);
   const contactInfoOpen = Boolean(selectionKey && contactInfoKey === selectionKey);
-  const messages = history.messages;
+  const messageInfoMessage = messageInfoSelection?.selectionKey === selectionKey &&
+    !session.requiresSignIn && !history.requiresSignIn && history.userId
+    ? messages.find((message) => message.id === messageInfoSelection.id &&
+      !message.isDeletedForEveryone &&
+      String(message.senderId).toLowerCase() === String(history.userId).toLowerCase())
+    : null;
+  const messageInfoOpen = Boolean(messageInfoMessage && selectionKey);
   const react = async (message, emoji) => {
     if (message.isDeletedForEveryone) return false;
     if (reactionSaving === message.id) return false;
@@ -195,7 +205,7 @@ export default function ChatPanel({
     setReactionPosition(null);
     setReactionTarget({ id, mode: "picker" });
   };
-  const activeReactionTarget = reactionTarget && selectionKey && !session.requiresSignIn &&
+  const activeReactionTarget = reactionTarget && !messageMenu && selectionKey && !session.requiresSignIn &&
     messages.some((m) => m.id === reactionTarget.id && !m.isDeletedForEveryone)
     ? reactionTarget : null;
   const reactionDialogMessage = reactionDialog && messages.find((m) => m.id === reactionDialog.messageId && !m.isDeletedForEveryone);
@@ -268,14 +278,17 @@ export default function ChatPanel({
         setReactionTriggerPosition({ left, top });
         return;
       }
-      const width = Math.min(296, Math.max(0, chat.width > 0 ? chat.width - 16 : 296));
-      const left = Math.max(chat.left + 8, Math.min(chat.right - width - 8,
+      const safeLeft = Math.max(8, chat.left + 8);
+      const safeRight = Math.min(window.innerWidth - 8, chat.right - 8);
+      const width = Math.max(0, Math.min(296, safeRight - safeLeft));
+      const left = Math.max(safeLeft, Math.min(safeRight - width,
         String(messages.find((m) => m.id === reactionTarget.id)?.senderId || "").toLowerCase() === String(history.userId || "").toLowerCase()
           ? r.right - width : r.left));
       const above = r.top - 52;
       const below = r.bottom + 8;
-      const maxTop = chat.bottom > 0 ? chat.bottom - 56 : window.innerHeight - 56;
-      const top = above >= chat.top + 8 ? above : Math.min(below, maxTop);
+      const safeTop = Math.max(8, chat.top + 8);
+      const safeBottom = Math.min(window.innerHeight - 8, chat.bottom - 8);
+      const top = Math.max(safeTop, Math.min(above >= safeTop ? above : below, safeBottom - 44));
       setReactionBarPosition({ left, top, width });
     };
     update();
@@ -362,9 +375,13 @@ export default function ChatPanel({
   };
   const closeMessageMenu = () => {
     setMessageMenu(null);
+    setReactionTarget(null);
+    setTouchMessageId(null);
   };
   const toggleMessageMenu = (event, message, own) => {
     const anchor = event.currentTarget;
+    window.clearTimeout(reactionDismissTimerRef.current);
+    setReactionTarget(null);
     if (messageMenu?.id === message.id) {
       closeMessageMenu();
       return;
@@ -382,16 +399,24 @@ export default function ChatPanel({
     const margin = 8;
     const gap = 6;
     const bounds = menu.getBoundingClientRect();
-    const width = Math.min(bounds.width, 240, window.innerWidth - margin * 2);
     const visible = viewportRef.current?.getBoundingClientRect();
-    const safeTop = Math.max(margin, visible?.top ?? margin);
-    const safeBottom = Math.min(window.innerHeight - margin, visible?.bottom ?? window.innerHeight - margin);
-    const height = Math.min(bounds.height, safeBottom - safeTop);
-    const fitsLeft = bubble.left - gap - width >= margin;
-    const fitsRight = bubble.right + gap + width <= window.innerWidth - margin;
+    const narrow = window.innerWidth < 1100;
+    const visual = window.visualViewport;
+    const screenLeft = (visual?.offsetLeft ?? 0) + margin;
+    const screenRight = (visual?.offsetLeft ?? 0) + (visual?.width ?? window.innerWidth) - margin;
+    const safeLeft = Math.max(screenLeft, narrow && visible ? visible.left + margin : screenLeft);
+    const safeRight = Math.min(screenRight, narrow && visible ? visible.right - margin : screenRight);
+    const width = Math.max(1, Math.min(240, safeRight - safeLeft));
+    const screenTop = (visual?.offsetTop ?? 0) + margin;
+    const screenBottom = (visual?.offsetTop ?? 0) + (visual?.height ?? window.innerHeight) - margin;
+    const safeTop = Math.max(screenTop, visible?.top ?? screenTop);
+    const safeBottom = Math.max(safeTop + 1, Math.min(screenBottom, visible?.bottom ?? screenBottom));
+    const height = Math.min(Math.max(bounds.height, menu.scrollHeight), safeBottom - safeTop);
+    const fitsLeft = bubble.left - gap - width >= safeLeft;
+    const fitsRight = bubble.right + gap + width <= safeRight;
     let left;
     let top;
-    let maxHeight = Math.max(48, safeBottom - safeTop);
+    let maxHeight = safeBottom - safeTop;
     if ((messageMenu.own && fitsLeft) || !fitsRight && fitsLeft) {
       left = bubble.left - gap - width;
       top = anchor.getBoundingClientRect().top;
@@ -402,22 +427,26 @@ export default function ChatPanel({
       const below = safeBottom - (messageBounds?.bottom ?? bubble.bottom) - gap;
       const above = (messageBounds?.top ?? bubble.top) - safeTop - gap;
       const openBelow = below >= height || below >= above;
-      maxHeight = Math.max(48, Math.min(height, Math.max(48, openBelow ? below : above)));
+      const available = openBelow ? below : above;
+      // On short screens, allow the scrollable menu to overlap the bubble instead
+      // of squeezing the menu down to one unusable row.
+      maxHeight = available >= Math.min(height, 96) ? Math.min(height, available) : safeBottom - safeTop;
       left = messageMenu.own ? bubble.right - width : bubble.left;
-      top = openBelow ? (messageBounds?.bottom ?? bubble.bottom) + gap :
-        (messageBounds?.top ?? bubble.top) - maxHeight - gap;
+      top = available >= Math.min(height, 96)
+        ? (openBelow ? (messageBounds?.bottom ?? bubble.bottom) + gap : (messageBounds?.top ?? bubble.top) - maxHeight - gap)
+        : anchor.getBoundingClientRect().top;
     }
-    left = Math.max(margin, Math.min(left, window.innerWidth - width - margin));
+    left = Math.max(safeLeft, Math.min(left, safeRight - width));
     top = Math.max(safeTop, Math.min(top, safeBottom - Math.min(height, maxHeight)));
-    if (messageMenu.left !== left || messageMenu.top !== top || messageMenu.maxHeight !== maxHeight) {
+    if (messageMenu.left !== left || messageMenu.top !== top || messageMenu.maxHeight !== maxHeight || messageMenu.width !== width) {
       setMessageMenu((current) => current?.id === messageMenu.id
-        ? { ...current, left, top, maxHeight } : current);
+        ? { ...current, left, top, maxHeight, width } : current);
     }
     const frame = !messageMenu.visible
       ? window.requestAnimationFrame(() => setMessageMenu((current) => current?.id === messageMenu.id
         ? { ...current, visible: true } : current))
       : null;
-    menu.querySelector("button")?.focus({ preventScroll: true });
+    if (!messageMenu.visible) menu.querySelector("button")?.focus({ preventScroll: true });
     return () => { if (frame !== null) window.cancelAnimationFrame(frame); };
   }, [messageMenu]);
   useEffect(() => {
@@ -425,6 +454,7 @@ export default function ChatPanel({
     const closeOutside = (event) => {
       if (!messageMenuRef.current?.contains(event.target) && !messageMenu.anchor?.contains(event.target)) {
         setMessageMenu(null);
+        setTouchMessageId(null);
       }
     };
     const onKeyDown = (event) => {
@@ -445,13 +475,17 @@ export default function ChatPanel({
       } else if (event.key === "Tab") setMessageMenu(null);
     };
     const viewport = viewportRef.current;
-    const closeOnScroll = () => setMessageMenu(null);
+    const closeOnScroll = () => { setMessageMenu(null); setTouchMessageId(null); setReactionTarget(null); };
     const closeOnResize = () => setMessageMenu(null);
     document.addEventListener("pointerdown", closeOutside);
     document.addEventListener("keydown", onKeyDown);
     viewport?.addEventListener("scroll", closeOnScroll, { passive: true });
     window.addEventListener("resize", closeOnResize);
+    window.visualViewport?.addEventListener("resize", closeOnResize);
+    window.visualViewport?.addEventListener("scroll", closeOnResize);
     return () => {
+      window.visualViewport?.removeEventListener("resize", closeOnResize);
+      window.visualViewport?.removeEventListener("scroll", closeOnResize);
       document.removeEventListener("pointerdown", closeOutside);
       document.removeEventListener("keydown", onKeyDown);
       viewport?.removeEventListener("scroll", closeOnScroll);
@@ -568,7 +602,7 @@ export default function ChatPanel({
         : viewport;
       (target || viewport).focus({ preventScroll: true });
     }
-  }, [messages, history.error, history.requiresSignIn, history.userId, busy, selectionKey, contactInfoOpen]);
+  }, [messages, history.error, history.requiresSignIn, history.userId, busy, selectionKey, contactInfoOpen, messageInfoOpen]);
 
   const captureScrollAnchor = (viewport) => {
     const bounds = viewport.getBoundingClientRect();
@@ -683,16 +717,16 @@ export default function ChatPanel({
   };
 
   return (
-    <div className="relative flex min-h-0 min-w-0 flex-1">
+    <div className="relative flex min-h-0 min-w-0 flex-1 overflow-hidden">
     <span className="sr-only" aria-live="polite">{reactionError}</span>
     <section
       aria-labelledby={headingId}
-      className={"flex h-full min-h-0 min-w-0 flex-1 flex-col " +
-        (contactInfoOpen ? "invisible min-[1100px]:visible " : "") +
+      className={"flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden " +
+        (contactInfoOpen || messageInfoOpen ? "invisible min-[1100px]:visible " : "") +
         (isDark ? "bg-[#080e1c] text-white" : "bg-slate-50 text-slate-900")}
     >
       <header
-        className={"flex shrink-0 items-center gap-2 border-b px-3 py-2 sm:gap-3 sm:px-6 sm:py-3 md:h-17 md:py-0 " +
+        className={"flex min-h-16 shrink-0 items-center gap-2 border-b px-2 py-2 sm:gap-3 sm:px-4 md:h-17 md:py-0 lg:px-6 " +
           (isDark
             ? "border-[#293854] bg-[#111d31]"
             : "border-slate-200 bg-white")}
@@ -710,10 +744,13 @@ export default function ChatPanel({
         )}
         <div className="relative flex min-w-0 flex-1 items-center gap-2 rounded-xl sm:gap-3">
           <button ref={headingRef} type="button" aria-expanded={contactInfoOpen} aria-controls={contactInfoOpen ? contactInfoId : undefined}
-            aria-label={`Contact info for ${displayName}`} onClick={() => contactInfoOpen ? closeContactInfo() : setContactInfoKey(selectionKey)}
+            aria-label={`Contact info for ${displayName}`} onClick={() => {
+              if (contactInfoOpen) closeContactInfo();
+              else { setMessageInfoSelection(null); closeMessageMenu(); setContactInfoKey(selectionKey); }
+            }}
             className="absolute inset-0 rounded-xl focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-500" />
           <span aria-hidden="true"
-            className={"pointer-events-none z-10 flex size-11 shrink-0 items-center justify-center rounded-full " +
+            className={"pointer-events-none z-10 flex size-10 shrink-0 items-center justify-center rounded-full sm:size-11 " +
               (isDark ? "bg-blue-600/20 text-blue-200" : "bg-blue-50 text-blue-700")}>
             <UserRound size={22} />
           </span>
@@ -784,7 +821,7 @@ export default function ChatPanel({
         aria-label="Message history"
         aria-busy={busy}
         tabIndex={0}
-        className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 pt-5 pb-3 focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-blue-500 sm:px-6"
+        className="min-h-0 min-w-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-contain px-3 pt-4 pb-3 focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-blue-500 sm:px-4 sm:pt-5 lg:px-6"
       >
         {history.isLoadingOlder && (
           <div aria-hidden="true" className="pointer-events-none sticky top-0 z-10 flex h-0 justify-center">
@@ -878,10 +915,32 @@ export default function ChatPanel({
                 )}
                 <li data-message-id={message.id} tabIndex={-1}
                   onFocusCapture={() => { if (!message.isDeletedForEveryone) setReactionTarget((current) => current?.mode === "picker" || (current?.id === message.id && current.mode === "bar") ? current : { id: message.id, mode: "trigger" }); }}
-                  onMouseEnter={() => { window.clearTimeout(reactionDismissTimerRef.current); if (!message.isDeletedForEveryone) setReactionTarget((current) => current?.mode === "picker" || (current?.id === message.id && current.mode === "bar") ? current : { id: message.id, mode: "trigger" }); }}
+                  onMouseEnter={(event) => { if (event.sourceCapabilities?.firesTouchEvents || messageTouchStartRef.current) return; window.clearTimeout(reactionDismissTimerRef.current); if (!message.isDeletedForEveryone) setReactionTarget((current) => current?.mode === "picker" || (current?.id === message.id && current.mode === "bar") ? current : { id: message.id, mode: "trigger" }); }}
                   onMouseLeave={(event) => { if (event.currentTarget.contains(event.relatedTarget)) return; reactionDismissTimerRef.current = window.setTimeout(() => setReactionTarget((current) => current?.mode === "trigger" && current.id === message.id ? null : current), 180); }}
-                  onTouchStart={(event) => { messageTouchStartRef.current = { id: message.id, x: event.touches[0]?.clientX, y: event.touches[0]?.clientY, time: Date.now() }; }}
-                  onTouchEnd={(event) => { const start = messageTouchStartRef.current; messageTouchStartRef.current = null; if (start?.id === message.id && !message.isDeletedForEveryone) { if (Date.now() - start.time >= 350) event.preventDefault(); setReactionTarget({ id: message.id, mode: "bar" }); } }}
+                  onTouchStart={(event) => {
+                    const touch = event.touches.length === 1 ? event.touches[0] : null;
+                    setTouchMessageId(touch ? message.id : null);
+                    messageTouchStartRef.current = touch && !event.target.closest?.("button, a, input, textarea, audio, video")
+                      ? { id: message.id, touchId: touch.identifier, x: touch.clientX, y: touch.clientY, time: Date.now() } : null;
+                  }}
+                  onTouchMove={(event) => {
+                    const start = messageTouchStartRef.current;
+                    const touch = event.touches[0];
+                    if (start && (event.touches.length !== 1 || !touch || Math.hypot(touch.clientX - start.x, touch.clientY - start.y) > 10))
+                      { messageTouchStartRef.current = null; setReactionTarget(null); }
+                  }}
+                  onTouchCancel={() => { messageTouchStartRef.current = null; }}
+                  onTouchEnd={(event) => {
+                    const start = messageTouchStartRef.current;
+                    messageTouchStartRef.current = null;
+                    const touch = event.changedTouches[0];
+                    if (!start || start.id !== message.id || touch?.identifier !== start.touchId ||
+                        message.isDeletedForEveryone || Math.hypot(touch.clientX - start.x, touch.clientY - start.y) > 10) return;
+                    if (Date.now() - start.time >= 350) {
+                      const anchor = event.currentTarget.querySelector('[aria-haspopup="menu"]');
+                      if (anchor) { event.preventDefault(); toggleMessageMenu({ currentTarget: anchor }, message, own); }
+                    }
+                  }}
                   onContextMenu={(event) => { if (!message.isDeletedForEveryone) { event.preventDefault(); setReactionTarget({ id: message.id, mode: "bar" }); } }}
                   className={"group flex rounded-lg focus-visible:outline-2 focus-visible:outline-blue-500 " + (own ? "justify-end" : "justify-start")}>
                   <div className={"min-w-0 " + (locationOnly ? "w-72 " : attachmentBatch ? "w-84 " : "") + (compactMedia
@@ -922,7 +981,7 @@ export default function ChatPanel({
                         className={(compactMedia
                           ? "absolute right-1 top-1 z-10 bg-black/60 text-white hover:bg-black/80 "
                           : "-mr-1 -mt-1 bg-black/10 text-current hover:bg-black/20 ") +
-                          "flex size-7 shrink-0 items-center justify-center self-start rounded-full opacity-0 shadow-sm transition-opacity duration-150 focus-visible:opacity-100 focus-visible:outline-2 focus-visible:outline-blue-400 group-hover:opacity-100 group-focus-within:opacity-100 [@media(hover:none)]:opacity-100 motion-reduce:transition-none"}>
+                          `flex size-7 shrink-0 items-center justify-center self-start rounded-full shadow-sm transition-opacity duration-150 focus-visible:opacity-100 focus-visible:outline-2 focus-visible:outline-blue-400 group-hover:opacity-100 group-focus-within:opacity-100 motion-reduce:transition-none ${touchMessageId === message.id || messageMenu?.id === message.id ? "opacity-100" : "opacity-0"}`}>
                         <ChevronDown size={15} aria-hidden="true" />
                       </button>
                     </div>
@@ -993,8 +1052,15 @@ export default function ChatPanel({
       {blocks?.error && <p role="alert" className="px-4 py-2 text-sm">{blocks.error} <button type="button" className="min-h-11 underline" onClick={blocks.retry}>Retry</button></p>}
       {messageMenu && createPortal(
         <div ref={messageMenuRef} role="menu" aria-labelledby={`message-menu-trigger-${messageMenu.id}`}
-          style={{ left: messageMenu.left, top: messageMenu.top, maxHeight: messageMenu.maxHeight }}
-          className={`fixed z-[100] w-60 max-w-[calc(100vw-1rem)] overflow-y-auto rounded-2xl border p-1.5 shadow-[0_8px_28px_rgba(0,0,0,.35)] transition-[opacity,transform] duration-150 ease-out motion-reduce:transition-none ${messageMenu.visible ? "scale-100 opacity-100" : "scale-95 opacity-0"} ${isDark ? "border-[#303b45] bg-[#202c33] text-[#e9edef]" : "border-slate-200 bg-white text-slate-700"}`}>
+          style={{ left: messageMenu.left, top: messageMenu.top, width: messageMenu.width, maxHeight: messageMenu.maxHeight }}
+          className={`fixed z-[100] w-60 max-w-[calc(100vw-1rem)] overflow-y-auto rounded-2xl border p-1.5 shadow-[0_8px_28px_rgba(0,0,0,.35)] transition-[opacity,transform] duration-150 ease-out motion-reduce:transition-none ${messageMenu.visible ? "scale-100 opacity-100" : "scale-95 opacity-0"} ${isDark ? "border-[#303b45] bg-[#202c33] text-[#e9edef]" : "border-slate-200 bg-white text-slate-700 [&>button:hover]:bg-slate-100"}`}>
+          {messageMenu.own && menuMessage && messages.some((message) => message.id === menuMessage.id && !message.isDeletedForEveryone) &&
+            !blocked && !activeEdit && !session.sending?.pending &&
+            session.status === "connected" && !session.requiresSignIn && <button type="button" role="menuitem"
+              onClick={() => { closeMessageMenu(); setReactionDialog(null); setContactInfoKey(null); setMessageInfoSelection({ id: menuMessage.id, selectionKey }); }}
+              className="flex min-h-12 w-full items-center gap-3 rounded-xl px-3.5 text-left text-[15px] hover:bg-white/10 focus-visible:outline-2 focus-visible:outline-blue-500">
+              <Info size={17} aria-hidden="true" /> Message info
+            </button>}
           {menuMessage && messages.some((message) => message.id === menuMessage.id && !message.isDeletedForEveryone) &&
             !blocked && !activeEdit && !session.sending?.pending &&
             session.status === "connected" && !session.requiresSignIn && <button type="button" role="menuitem"
@@ -1057,7 +1123,7 @@ export default function ChatPanel({
             if (event.shiftKey && document.activeElement === controls[0]) { event.preventDefault(); controls.at(-1)?.focus(); }
             else if (!event.shiftKey && document.activeElement === controls.at(-1)) { event.preventDefault(); controls[0]?.focus(); }
           }}
-          className={`w-full max-w-sm rounded-2xl border p-5 shadow-2xl ${isDark ? "border-[#293854] bg-[#111d31] text-white" : "border-slate-200 bg-white text-slate-900"}`}>
+          className={`max-h-[calc(100dvh-2rem)] w-full max-w-sm overflow-y-auto rounded-2xl border p-4 shadow-2xl sm:p-5 ${isDark ? "border-[#293854] bg-[#111d31] text-white" : "border-slate-200 bg-white text-slate-900"}`}>
           <h2 id="delete-message-title" className="text-lg font-semibold">{deleteDialog.everyone ? "Delete for everyone?" : "Delete for me?"}</h2>
           <p className="mt-3 text-sm leading-6 opacity-80">{deleteDialog.everyone ? "This message and its attachments will be replaced by a deletion notice for both participants." : "This message and its attachments will disappear from your view only. The other participant will keep them."}</p>
           {deleteError && <p role="alert" className="mt-3 text-sm text-red-500">{deleteError}</p>}
@@ -1075,13 +1141,21 @@ export default function ChatPanel({
           style={{ left: reactionTriggerPosition.left, top: reactionTriggerPosition.top }}>
           <Smile size={21} strokeWidth={1.8} aria-hidden="true" />
         </button>, document.body)}
-      {activeReactionTarget?.mode === "bar" && reactionBarPosition && reactionBarPosition.width >= 220 && createPortal(
-        <div role="toolbar" aria-label="Quick reactions" onMouseEnter={() => window.clearTimeout(reactionDismissTimerRef.current)} className={`fixed z-[105] flex items-center gap-0.5 rounded-full border p-1 shadow-[0_4px_18px_rgba(0,0,0,.35)] backdrop-blur-md ${isDark ? "border-[#303b45] bg-[#202c33]/95 text-white" : "border-slate-200 bg-white/95 text-slate-800"}`} style={{ left: reactionBarPosition.left, top: reactionBarPosition.top, width: reactionBarPosition.width }}>
+      {activeReactionTarget?.mode === "bar" && reactionBarPosition && reactionBarPosition.width >= 100 && createPortal(
+        <div role="toolbar" aria-label="Quick reactions" onMouseEnter={() => window.clearTimeout(reactionDismissTimerRef.current)} className={`fixed z-[105] flex items-center gap-0.5 overflow-x-auto rounded-full border p-1 [scrollbar-width:none] shadow-[0_4px_18px_rgba(0,0,0,.35)] backdrop-blur-md ${isDark ? "border-[#303b45] bg-[#202c33]/95 text-white" : "border-slate-200 bg-white/95 text-slate-800"}`} style={{ left: reactionBarPosition.left, top: reactionBarPosition.top, width: reactionBarPosition.width }}>
           {["\u{1F44D}","\u2764\uFE0F","\u{1F602}","\u{1F62E}","\u{1F622}","\u{1F64F}"].map((emoji) => <button key={emoji} type="button" aria-label={`React ${emoji}`} onClick={() => { const message = messages.find((m) => m.id === activeReactionTarget.id); if (message) void react(message, emoji); }} className="flex size-9 shrink-0 items-center justify-center rounded-full text-xl transition-transform duration-150 hover:scale-125 hover:bg-slate-500/15 focus-visible:outline-2 focus-visible:outline-blue-500 motion-reduce:transition-none">{emoji}</button>)}
           <span aria-hidden="true" className="mx-0.5 h-6 w-px bg-slate-400/40" />
           <button type="button" aria-label="More reactions" onClick={() => openReactionPicker(activeReactionTarget.id)} className="flex size-9 shrink-0 items-center justify-center rounded-full text-xl hover:bg-slate-500/15 focus-visible:outline-2 focus-visible:outline-blue-500" title="More reactions">+</button>
         </div>, document.body)}
-    {contactInfoOpen && (
+      {messageInfoOpen && (
+        <div className="absolute inset-0 z-20 flex min-h-0 min-w-0 flex-col overflow-hidden max-[1099px]:[&>*]:w-full max-[1099px]:[&>*]:max-w-none max-[1099px]:[&>*]:min-w-0 max-[1099px]:[&>*]:min-h-0 max-[1099px]:[&>*]:flex-1 min-[1100px]:contents">
+          <MessageInfoPanel message={messageInfoMessage} isDark={isDark} onClose={() => {
+            setMessageInfoSelection(null);
+            window.requestAnimationFrame(() => headingRef.current?.focus({ preventScroll: true }));
+          }} />
+        </div>
+      )}
+      {contactInfoOpen && (
       <ContactInfoPanel key={selectionKey} id={contactInfoId} conversation={conversation} displayName={displayName}
         contactName={contactName} onSaveContactName={onSaveContactName} history={history} isDark={isDark}
         actionBusy={actionBusy} blocked={blocked} blockBusy={blocks?.busy || blocks?.loading} blockError={blocks?.error}

@@ -46,7 +46,7 @@ public sealed class RemainingAuthenticationIntegrationTests : IClassFixture<Auth
         await using var db = new SqlConnection(TestConnection);
         await db.OpenAsync();
         await using var command = db.CreateCommand();
-        command.CommandText = "UPDATE dbo.OtpVerifications SET ExpiresAt = DATEADD(minute, -10, SYSUTCDATETIME()) WHERE IsUsed = 0 AND CreatedAt >= DATEADD(second, -30, SYSUTCDATETIME());";
+        command.CommandText = "UPDATE dbo.OtpVerifications SET ExpiresAt = DATEADD(minute, -10, SYSUTCDATETIME()) WHERE Id = (SELECT TOP 1 Id FROM dbo.OtpVerifications WHERE IsUsed = 0 ORDER BY Id DESC);";
         Assert.Equal(1, await command.ExecuteNonQueryAsync());
         var response = await client.PostAsJsonAsync("/api/auth/verify-otp", new { mobileNumber = mobile, otp });
         Assert.NotEqual(HttpStatusCode.OK, response.StatusCode);
