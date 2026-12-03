@@ -11,6 +11,7 @@
 import { previewFromMessage } from "../components/replyPreview";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { mergeMessageContent, mergeMessageReceipts } from "../services/MessageHistoryService";
+import { preserveReactionUpdates } from "./useChatSession";
 
 const PAGE_SIZE = 30;
 const EMPTY_MESSAGES = [];
@@ -61,11 +62,12 @@ export default function useMessageHistory(selection, session) {
             unique.set(message.id, { ...mergeMessageContent(unique.get(message.id), message),
               ...mergeMessageReceipts(unique.get(message.id), message) });
           }
+          const stable = preserveReactionUpdates(unique, new Map([...session.messages].filter(([, item]) => item.conversationId === conversationId)));
           return {
             owner,
             selectionKey,
             requestKey,
-            messages: [...unique.values()].sort((a, b) =>
+            messages: [...stable.values()].sort((a, b) =>
               Date.parse(a.sentAt) - Date.parse(b.sentAt) || a.id - b.id,
             ),
             loadedPage: page,
@@ -98,7 +100,7 @@ export default function useMessageHistory(selection, session) {
     return () => { active = false; };
   }, [
     ownerReady, owner, expired, conversationId,
-    selectionKey, requestKey, page,
+    selectionKey, requestKey, page, session.messages,
   ]);
 
   const sameSelection = Boolean(
@@ -151,7 +153,7 @@ export default function useMessageHistory(selection, session) {
       if (deletion !== "everyone") continue;
       const message = unique.get(id);
       if (message) unique.set(id, { ...message, text: "This message was deleted", location: null,
-        attachments: [], editedAt: null, type: 0, isDeletedForEveryone: true });
+        attachments: [], reactions: [], editedAt: null, type: 0, isDeletedForEveryone: true });
     }
     // Receipts may arrive before their message. Apply the session cache last,
     // matching participant and conversation identity before merging timestamps.

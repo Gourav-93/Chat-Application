@@ -4,6 +4,7 @@
  * Responsibilities: Position the picker, manage dismissal and keyboard focus, and return Unicode selections.
  */
 import { lazy, Suspense, useLayoutEffect, useRef } from "react";
+import { createPortal } from "react-dom";
 import { X } from "lucide-react";
 
 const EmojiPicker = lazy(() => Promise.all([
@@ -26,20 +27,29 @@ const EmojiPicker = lazy(() => Promise.all([
 })));
 
 export default function EmojiPickerPopover({
-  id, isDark, composerRef, triggerRef, onSelect, onDismiss,
+  id, isDark, anchorRef, position, onSelect, onDismiss, anchored = false,
 }) {
   const panelRef = useRef(null);
   const closeRef = useRef(null);
 
   useLayoutEffect(() => {
     const panel = panelRef.current;
-    const composer = composerRef.current;
-    const chat = composer?.parentElement;
+    const anchor = anchorRef?.current;
+    const chat = anchored ? document.body : anchor?.parentElement;
     if (!panel || !chat) return undefined;
 
     const viewport = window.visualViewport;
-    const position = () => {
-      const composerTop = composer.getBoundingClientRect().top;
+    const reposition = () => {
+      if (anchored) {
+        panel.style.position = "fixed";
+        panel.style.left = `${position.left}px`;
+        panel.style.top = `${position.top}px`;
+        panel.style.bottom = "auto";
+        panel.style.width = `${position.width}px`;
+        panel.style.height = `${position.height}px`;
+        return;
+      }
+      const composerTop = anchor.getBoundingClientRect().top;
       const visibleTop = viewport?.offsetTop ?? 0;
       const visibleBottom = visibleTop + (viewport?.height ?? window.innerHeight);
       const top = Math.max(chat.getBoundingClientRect().top, visibleTop) + 8;
@@ -48,17 +58,17 @@ export default function EmojiPickerPopover({
       panel.style.bottom = `calc(100% + ${composerTop - bottom}px)`;
       panel.style.height = `${Math.max(0, Math.min(384, bottom - top))}px`;
     };
-    const observer = new ResizeObserver(position);
-    observer.observe(composer);
-    observer.observe(chat);
-    viewport?.addEventListener("resize", position);
-    viewport?.addEventListener("scroll", position);
-    window.addEventListener("resize", position);
-    position();
+    const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(reposition);
+    if (anchor) observer?.observe(anchor);
+    if (chat instanceof Element) observer?.observe(chat);
+    viewport?.addEventListener("resize", reposition);
+    viewport?.addEventListener("scroll", reposition);
+    window.addEventListener("resize", reposition);
+    reposition();
     closeRef.current?.focus({ preventScroll: true });
 
     const dismissOutside = (event) => {
-      if (!panel.contains(event.target) && !triggerRef.current?.contains(event.target)) {
+      if (!panel.contains(event.target) && !anchorRef.current?.contains(event.target)) {
         onDismiss();
       }
     };
@@ -72,18 +82,18 @@ export default function EmojiPickerPopover({
     // The picker also captures Escape on window to clear its search.
     window.addEventListener("keydown", dismissOnEscape, true);
     return () => {
-      observer.disconnect();
-      viewport?.removeEventListener("resize", position);
-      viewport?.removeEventListener("scroll", position);
-      window.removeEventListener("resize", position);
+      observer?.disconnect();
+      viewport?.removeEventListener("resize", reposition);
+      viewport?.removeEventListener("scroll", reposition);
+      window.removeEventListener("resize", reposition);
       document.removeEventListener("pointerdown", dismissOutside);
       window.removeEventListener("keydown", dismissOnEscape, true);
     };
-  }, [composerRef, triggerRef, onDismiss]);
+  }, [anchorRef, onDismiss, anchored, position]);
 
-  return (
+  const content = (
     <div id={id} ref={panelRef} role="dialog" aria-label="Emoji picker"
-      className={"chat-emoji-picker absolute inset-x-2 z-10 flex max-w-[22rem] flex-col overflow-hidden rounded-xl border shadow-lg sm:left-4 " +
+      className={(anchored ? "chat-emoji-picker z-[110] flex max-w-[calc(100vw-1rem)] flex-col overflow-hidden rounded-xl border shadow-[0_8px_28px_rgba(0,0,0,.35)] " : "chat-emoji-picker absolute inset-x-2 z-10 flex max-w-[22rem] flex-col overflow-hidden rounded-2xl border shadow-[0_8px_28px_rgba(0,0,0,.35)] sm:left-4 ") +
         (isDark ? "border-[#293854] bg-[#111d31] text-slate-100" : "border-slate-200 bg-white text-slate-900")}
     >
       <div className="flex shrink-0 justify-end px-1">
@@ -112,4 +122,5 @@ export default function EmojiPickerPopover({
       </div>
     </div>
   );
+  return anchored ? createPortal(content, document.body) : content;
 }

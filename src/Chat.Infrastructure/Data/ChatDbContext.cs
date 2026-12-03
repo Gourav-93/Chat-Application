@@ -61,6 +61,7 @@ public class ChatDbContext : DbContext
     public DbSet<UserPrivacySettings> UserPrivacySettings { get; set; }
     public DbSet<UserConversationSettings> UserConversationSettings { get; set; }
     public DbSet<MessageDeletion> MessageDeletions { get; set; }
+    public DbSet<MessageReaction> MessageReactions { get; set; }
 
 
     // Configure the relationships and constraints between entities
@@ -134,6 +135,13 @@ public class ChatDbContext : DbContext
             entity.HasIndex(x => new { x.MessageId, x.UserId });
             entity.HasOne<User>().WithMany().HasForeignKey(x => x.UserId).OnDelete(DeleteBehavior.Cascade);
             entity.HasOne<Message>().WithMany().HasForeignKey(x => x.MessageId).OnDelete(DeleteBehavior.Cascade);
+        });
+        modelBuilder.Entity<MessageReaction>(entity =>
+        {
+            entity.HasKey(x => new { x.MessageId, x.UserId });
+            entity.Property(x => x.Emoji).HasMaxLength(16).IsRequired();
+            entity.HasOne(x => x.Message).WithMany().HasForeignKey(x => x.MessageId).OnDelete(DeleteBehavior.Cascade);
+            entity.HasOne(x => x.User).WithMany().HasForeignKey(x => x.UserId).OnDelete(DeleteBehavior.Restrict);
         });
 
         // Conversation – UserA Relationship

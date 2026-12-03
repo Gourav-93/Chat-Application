@@ -89,7 +89,7 @@ export function mergeMessageContent(previous, incoming) {
   if (previous?.isDeletedForEveryone || incoming?.isDeletedForEveryone) {
     const deleted = incoming?.isDeletedForEveryone ? incoming : previous;
     return { ...deleted, text: "This message was deleted", location: null,
-      attachments: [], editedAt: null, isDeletedForEveryone: true };
+      attachments: [], reactions: [], editedAt: null, isDeletedForEveryone: true };
   }
   const previousEdit = Date.parse(previous?.editedAt || "");
   const incomingEdit = Date.parse(incoming?.editedAt || "");
@@ -114,6 +114,7 @@ export function createMessageHistoryService(
     onConversationsInvalidated,
     onVisibilityChanged,
     onMessageDeleted,
+    onReactionUpdated,
     onUserBlocksChanged,
   } = {},
 ) {
@@ -155,7 +156,8 @@ export function createMessageHistoryService(
     message.receiverId.length > 0 &&
     typeof message.text === "string" &&
     typeof message.sentAt === "string" &&
-    Number.isFinite(Date.parse(message.sentAt));
+    Number.isFinite(Date.parse(message.sentAt)) &&
+    (!message.reactions || Array.isArray(message.reactions));
 
   function checkSession() {
     if (disposed) throw new Error("History session was closed.");
@@ -173,6 +175,7 @@ export function createMessageHistoryService(
     record.connection.off("MessageHistory", record.handler);
     record.connection.off("ReceiveMessage", record.receiveHandler);
     record.connection.off("MessageEdited", record.editedHandler);
+    record.connection.off("MessageReactionsUpdated", record.reactionHandler);
     record.connection.off("ConversationVisibilityChanged", record.visibilityHandler);
     record.connection.off("MessageDeletedForMe", record.deletedForMeHandler);
     record.connection.off("MessageDeletedForEveryone", record.deletedForEveryoneHandler);
@@ -388,6 +391,11 @@ export function createMessageHistoryService(
         receive([message]);
         invalidateConversations(record);
       };
+      record.reactionHandler = (event) => {
+        if (!liveRecord() || !Number.isSafeInteger(event?.messageId) || !Number.isSafeInteger(event?.conversationId) || !Array.isArray(event.reactions)) return;
+        onReactionUpdated?.(event);
+      };
+      connection.on("MessageReactionsUpdated", record.reactionHandler);
       record.pendingHandler = receive;
       record.presenceVersions = new Map();
       const liveRecord = () =>
@@ -965,6 +973,17 @@ export function createMessageHistoryService(
       } finally {
         finishForegroundWork();
       }
+    },
+
+    async reactToMessage(messageId, emoji) {
+      checkSession();
+      if (!Number.isSafeInteger(messageId) || messageId < 1 || (emoji !== null && typeof emoji !== "string")) throw new Error("Invalid reaction.");
+      const record = current;
+      if (!record || record.retired || record.connection.state !== HubConnectionState.Connected) throw new Error("Chat is disconnected.");
+      foregroundWork++;
+      try { return await record.connection.invoke("ReactToMessage", messageId, emoji); }
+      catch (error) { throw new Error(error?.message || "Unable to save reaction.", { cause: error }); }
+      finally { finishForegroundWork(); }
     },
 
     async deleteMessageForMe(messageId) {
