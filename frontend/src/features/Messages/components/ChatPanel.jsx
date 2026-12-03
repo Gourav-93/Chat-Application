@@ -10,7 +10,7 @@
 
 import { Fragment, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal, flushSync } from "react-dom";
-import { ArrowLeft, Check, CheckCheck, ChevronDown, LoaderCircle, MessageCircleMore, Pencil, Reply, Trash2, UserRound } from "lucide-react";
+import { ArrowLeft, Check, CheckCheck, ChevronDown, LoaderCircle, MessageCircleMore, Pencil, Plus, Reply, Smile, Trash2, UserRound, X } from "lucide-react";
 import { ThemeContext } from "../../../app/ThemeContext";
 import emojiRegex from "emoji-regex";
 import { getDisplayName } from "../../../shared/lib/displayIdentity";
@@ -20,6 +20,7 @@ import ReplyQuote from "./ReplyQuote";
 import { previewFromMessage } from "./replyPreview";
 import MessageAttachments from "./MessageAttachments";
 import MessageLocation from "./MessageLocation";
+import EmojiPickerPopover from "./EmojiPickerPopover";
 import { ChatActions } from "../../Conversations/Components/ConversationList";
 
 const OLDER_HISTORY_THRESHOLD = 120;
@@ -87,6 +88,8 @@ export default function ChatPanel({
   const anchorRef = useRef(null);
   const scrollTopRef = useRef(0);
   const touchStartRef = useRef(null);
+  const messageTouchStartRef = useRef(null);
+  const reactionDismissTimerRef = useRef(null);
   const positionedRef = useRef(null);
   const paginationFocusRef = useRef(null);
   const retryButtonRef = useRef(null);
@@ -97,6 +100,18 @@ export default function ChatPanel({
   const [editError, setEditError] = useState("");
   const [editBusy, setEditBusy] = useState(false);
   const [messageMenu, setMessageMenu] = useState(null);
+  const [reactionTarget, setReactionTarget] = useState(null);
+  const [reactionError, setReactionError] = useState("");
+  const [reactionDialog, setReactionDialog] = useState(null);
+  const [reactionSaving, setReactionSaving] = useState(null);
+  const reactionAnchorRef = useRef(null);
+  const reactionDialogRef = useRef(null);
+  const reactionDialogAnchorRef = useRef(null);
+  const bubbleRefs = useRef(new Map());
+  const [reactionPosition, setReactionPosition] = useState(null);
+  const [reactionBarPosition, setReactionBarPosition] = useState(null);
+  const [reactionTriggerPosition, setReactionTriggerPosition] = useState(null);
+  const [reactionDialogPosition, setReactionDialogPosition] = useState(null);
   const [contactInfoKey, setContactInfoKey] = useState(null);
   const messageMenuRef = useRef(null);
   const [replySelection, setReplySelection] = useState(null);
@@ -135,9 +150,173 @@ export default function ChatPanel({
   const selectionKey = conversation
     ? conversation.conversationId + ":" + (selection.generation ?? 0)
     : null;
+  useEffect(() => {
+    const onKey = (event) => {
+      if (event.key !== "Escape") return;
+      setReactionTarget(null);
+      setReactionDialog(null);
+      const anchor = reactionDialogAnchorRef.current;
+      if (anchor?.isConnected) window.requestAnimationFrame(() => anchor.focus?.({ preventScroll: true }));
+    };
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, []);
+  useEffect(() => {
+    if (!reactionTarget || reactionTarget.mode === "picker") return undefined;
+    const onPointerDown = (event) => {
+      const bubble = bubbleRefs.current.get(reactionTarget.id);
+      const toolbar = document.querySelector('[role="toolbar"][aria-label="Quick reactions"]');
+      const trigger = document.querySelector(`[data-reaction-trigger="${reactionTarget.id}"]`);
+      if (!bubble?.contains(event.target) && !toolbar?.contains(event.target) && !trigger?.contains(event.target)) setReactionTarget(null);
+    };
+    document.addEventListener("pointerdown", onPointerDown);
+    return () => document.removeEventListener("pointerdown", onPointerDown);
+  }, [reactionTarget]);
   const displayName = contactName || getDisplayName(conversation?.otherUserName);
   const contactInfoOpen = Boolean(selectionKey && contactInfoKey === selectionKey);
   const messages = history.messages;
+  const react = async (message, emoji) => {
+    if (message.isDeletedForEveryone) return false;
+    if (reactionSaving === message.id) return false;
+    setReactionSaving(message.id);
+    setReactionError("");
+    try { await session.reactToMessage?.(message.id, emoji); setReactionTarget(null); return true; }
+    catch (error) { setReactionError(error?.message || "Unable to save reaction."); return false; }
+    finally { setReactionSaving(null); }
+  };
+  const openReactionDetails = (message, anchor) => {
+    reactionDialogAnchorRef.current = anchor;
+    setReactionDialogPosition(null);
+    setReactionDialog({ messageId: message.id });
+  };
+  const openReactionPicker = (id, anchor) => {
+    window.clearTimeout(reactionDismissTimerRef.current);
+    reactionAnchorRef.current = bubbleRefs.current.get(id) || anchor;
+    setReactionPosition(null);
+    setReactionTarget({ id, mode: "picker" });
+  };
+  const activeReactionTarget = reactionTarget && selectionKey && !session.requiresSignIn &&
+    messages.some((m) => m.id === reactionTarget.id && !m.isDeletedForEveryone)
+    ? reactionTarget : null;
+  const reactionDialogMessage = reactionDialog && messages.find((m) => m.id === reactionDialog.messageId && !m.isDeletedForEveryone);
+  const totalReactionCount = reactionDialogMessage?.reactions?.reduce((sum, reaction) => sum + reaction.count, 0) || 0;
+  const reactionDialogParticipants = reactionDialogMessage?.reactions?.flatMap((reaction) => {
+    const people = reaction.reactors?.length
+      ? reaction.reactors
+      : reaction.names?.map((name, index) => ({ name, isViewer: reaction.reactedByMe && index === 0 })) || [];
+    return people.map((participant) => ({ ...participant, emoji: reaction.emoji }));
+  }) || [];
+  useEffect(() => {
+    if (!reactionDialog) return undefined;
+    const onPointerDown = (event) => {
+      if (!reactionDialogRef.current?.contains(event.target) && !reactionDialogAnchorRef.current?.contains(event.target))
+        setReactionDialog(null);
+    };
+    document.addEventListener("pointerdown", onPointerDown);
+    return () => document.removeEventListener("pointerdown", onPointerDown);
+  }, [reactionDialog]);
+  useLayoutEffect(() => {
+    if (!reactionDialog || !reactionDialogMessage) return undefined;
+    let anchor = reactionDialogAnchorRef.current;
+    const viewport = viewportRef.current;
+    const update = () => {
+      if (!anchor?.isConnected) {
+        anchor = bubbleRefs.current.get(reactionDialog.messageId);
+        reactionDialogAnchorRef.current = anchor;
+      }
+      if (!anchor?.isConnected) { setReactionDialog(null); return; }
+      const a = anchor.getBoundingClientRect();
+      const chat = viewport?.getBoundingClientRect();
+      const chatWidth = chat?.width > 0 ? chat.width : window.innerWidth;
+      const chatHeight = chat?.height > 0 ? chat.height : window.innerHeight;
+      const width = Math.max(1, Math.min(400, window.innerWidth - 24, chatWidth - 24));
+      const height = Math.max(1, Math.min(280, window.innerHeight - 24, chatHeight - 24));
+      const minLeft = Math.max(12, chat?.left ?? 12);
+      const maxRight = Math.min(window.innerWidth - 12, chat?.right ?? window.innerWidth - 12);
+      const left = Math.max(minLeft, Math.min(maxRight - width, a.left));
+      const visibleTop = Math.max(12, chat?.top ?? 12);
+      const visibleBottom = Math.min(window.innerHeight - 12, chat?.bottom ?? window.innerHeight - 12);
+      const top = a.bottom + 8 + height <= visibleBottom
+        ? a.bottom + 8 : Math.max(visibleTop, a.top - height - 8);
+      setReactionDialogPosition({ left, top, width, height });
+    };
+    update();
+    const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(update);
+    observer?.observe(anchor);
+    window.addEventListener("resize", update);
+    viewport?.addEventListener("scroll", update, true);
+    return () => {
+      observer?.disconnect();
+      window.removeEventListener("resize", update);
+      viewport?.removeEventListener("scroll", update, true);
+    };
+  }, [reactionDialog, reactionDialogMessage]);
+  useLayoutEffect(() => {
+    if (!reactionTarget || reactionTarget.mode === "picker") return undefined;
+    const bubble = bubbleRefs.current.get(reactionTarget.id);
+    const viewport = viewportRef.current;
+    if (!bubble || !viewport) return undefined;
+    const update = () => {
+      const r = bubble.getBoundingClientRect();
+      const chat = viewport.getBoundingClientRect();
+      if (reactionTarget.mode === "trigger") {
+        const size = 36;
+        const own = String(messages.find((m) => m.id === reactionTarget.id)?.senderId || "").toLowerCase() === String(history.userId || "").toLowerCase();
+        const preferred = own ? r.left - size - 8 : r.right + 8;
+        const left = Math.max(chat.left + 8, Math.min(chat.right - size - 8, preferred));
+        const top = Math.max(chat.top + 8, Math.min(chat.bottom - size - 8, r.top + (r.height - size) / 2));
+        setReactionTriggerPosition({ left, top });
+        return;
+      }
+      const width = Math.min(296, Math.max(0, chat.width > 0 ? chat.width - 16 : 296));
+      const left = Math.max(chat.left + 8, Math.min(chat.right - width - 8,
+        String(messages.find((m) => m.id === reactionTarget.id)?.senderId || "").toLowerCase() === String(history.userId || "").toLowerCase()
+          ? r.right - width : r.left));
+      const above = r.top - 52;
+      const below = r.bottom + 8;
+      const maxTop = chat.bottom > 0 ? chat.bottom - 56 : window.innerHeight - 56;
+      const top = above >= chat.top + 8 ? above : Math.min(below, maxTop);
+      setReactionBarPosition({ left, top, width });
+    };
+    update();
+    const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(update);
+    observer?.observe(bubble);
+    window.addEventListener("resize", update);
+    viewport.addEventListener("scroll", update, true);
+    return () => { observer?.disconnect(); window.removeEventListener("resize", update); viewport.removeEventListener("scroll", update, true); };
+  }, [reactionTarget, messages, history.userId]);
+  useLayoutEffect(() => {
+    if (!reactionTarget || reactionTarget.mode !== "picker") return undefined;
+    const viewport = viewportRef.current;
+    const bubble = bubbleRefs.current.get(reactionTarget.id);
+    if (!bubble) { setReactionTarget(null); return undefined; }
+    const update = () => {
+      const r = bubble.getBoundingClientRect();
+      const chatBounds = viewport?.getBoundingClientRect();
+      const chatWidth = chatBounds?.width > 0 ? chatBounds.width : window.innerWidth;
+      const chatHeight = chatBounds?.height > 0 ? chatBounds.height : window.innerHeight;
+      const width = Math.max(1, Math.min(352, window.innerWidth - 16, chatWidth - 16));
+      const height = Math.max(1, Math.min(400, window.innerHeight - 16, chatHeight - 16));
+      const minLeft = Math.max(8, chatBounds?.left ?? 8);
+      const maxRight = Math.min(window.innerWidth - 8, chatBounds?.right ?? window.innerWidth - 8);
+      const left = Math.max(minLeft, Math.min(maxRight - width, r.left));
+      const visibleTop = Math.max(8, chatBounds?.top ?? 8);
+      const visibleBottom = Math.min(window.innerHeight - 8, chatBounds?.bottom ?? window.innerHeight - 8);
+      const top = r.bottom + 8 + height <= visibleBottom
+        ? r.bottom + 8 : Math.max(visibleTop, r.top - height - 8);
+      setReactionPosition({ left, top, width, height });
+    };
+    update();
+    const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(update);
+    observer?.observe(bubble);
+    window.addEventListener("resize", update);
+    viewport?.addEventListener("scroll", update, true);
+    return () => {
+      observer?.disconnect();
+      window.removeEventListener("resize", update);
+      viewport?.removeEventListener("scroll", update, true);
+    };
+  }, [reactionTarget]);
   const emojiOnlyByMessage = useMemo(() => messages.map(({ text, attachments, location }) =>
     !location && !attachments?.length && isEmojiOnly(text ?? ""),
   ), [messages]);
@@ -505,6 +684,7 @@ export default function ChatPanel({
 
   return (
     <div className="relative flex min-h-0 min-w-0 flex-1">
+    <span className="sr-only" aria-live="polite">{reactionError}</span>
     <section
       aria-labelledby={headingId}
       className={"flex h-full min-h-0 min-w-0 flex-1 flex-col " +
@@ -697,11 +877,17 @@ export default function ChatPanel({
                   </li>
                 )}
                 <li data-message-id={message.id} tabIndex={-1}
+                  onFocusCapture={() => { if (!message.isDeletedForEveryone) setReactionTarget((current) => current?.mode === "picker" || (current?.id === message.id && current.mode === "bar") ? current : { id: message.id, mode: "trigger" }); }}
+                  onMouseEnter={() => { window.clearTimeout(reactionDismissTimerRef.current); if (!message.isDeletedForEveryone) setReactionTarget((current) => current?.mode === "picker" || (current?.id === message.id && current.mode === "bar") ? current : { id: message.id, mode: "trigger" }); }}
+                  onMouseLeave={(event) => { if (event.currentTarget.contains(event.relatedTarget)) return; reactionDismissTimerRef.current = window.setTimeout(() => setReactionTarget((current) => current?.mode === "trigger" && current.id === message.id ? null : current), 180); }}
+                  onTouchStart={(event) => { messageTouchStartRef.current = { id: message.id, x: event.touches[0]?.clientX, y: event.touches[0]?.clientY, time: Date.now() }; }}
+                  onTouchEnd={(event) => { const start = messageTouchStartRef.current; messageTouchStartRef.current = null; if (start?.id === message.id && !message.isDeletedForEveryone) { if (Date.now() - start.time >= 350) event.preventDefault(); setReactionTarget({ id: message.id, mode: "bar" }); } }}
+                  onContextMenu={(event) => { if (!message.isDeletedForEveryone) { event.preventDefault(); setReactionTarget({ id: message.id, mode: "bar" }); } }}
                   className={"group flex rounded-lg focus-visible:outline-2 focus-visible:outline-blue-500 " + (own ? "justify-end" : "justify-start")}>
                   <div className={"min-w-0 " + (locationOnly ? "w-72 " : attachmentBatch ? "w-84 " : "") + (compactMedia
                     ? "max-w-[min(90%,24rem)] sm:max-w-[min(80%,24rem)] lg:max-w-[min(70%,24rem)]"
                     : "max-w-[90%] sm:max-w-[80%] lg:max-w-[70%]")}>
-                    <div data-message-bubble className={compactMedia
+                    <div ref={(element) => { if (element) bubbleRefs.current.set(message.id, element); else bubbleRefs.current.delete(message.id); }} data-message-bubble className={compactMedia
                       ? `${locationOnly || attachmentBatch ? "w-full" : "w-fit"} relative min-w-0 max-w-full rounded-xl border ${imageBorder} ${own ? "ml-auto" : ""} ${isDark ? "bg-[#111d31] text-slate-100" : "bg-white text-slate-900"}`
                       : `${attachmentBatch ? "w-full" : "w-fit"} flex min-w-0 max-w-full items-start gap-1 ` +
                       (emojiOnly ? "" : "rounded-2xl px-3 py-2 shadow-sm " +
@@ -740,6 +926,17 @@ export default function ChatPanel({
                         <ChevronDown size={15} aria-hidden="true" />
                       </button>
                     </div>
+                    {!message.isDeletedForEveryone && !!message.reactions?.length && <div className={`relative z-10 -mt-2 flex px-2 ${own ? "justify-end" : "justify-start"}`}>
+                      <button type="button" onClick={(event) => openReactionDetails(message, event.currentTarget)}
+                        aria-label={`${message.reactions.reduce((sum, reaction) => sum + reaction.count, 0)} reactions, view who reacted: ${message.reactions.map((reaction) => `${reaction.emoji} ${reaction.count}`).join(", ")}`}
+                        className={`flex items-center rounded-full border px-2 py-0.5 shadow-sm transition-colors focus-visible:outline-2 focus-visible:outline-blue-500 ${isDark ? "border-slate-700/80 bg-[#252a31] text-slate-100 hover:bg-[#30363f]" : "border-slate-200 bg-white text-slate-800 hover:bg-slate-50"}`}>
+                        <span className="flex items-center">
+                          {message.reactions.slice(0, 3).map((reaction, reactionIndex) => <span key={reaction.emoji}
+                            className={`relative text-[15px] leading-5 ${reactionIndex ? "-ml-1" : ""}`}>{reaction.emoji}</span>)}
+                        </span>
+                        <span className="pl-1.5 text-xs font-medium tabular-nums">{message.reactions.reduce((sum, reaction) => sum + reaction.count, 0)}</span>
+                      </button>
+                    </div>}
                     <div className={"mt-1 flex min-w-0 flex-wrap items-center justify-end gap-1 px-1 text-[11px] " + muted}>
                       {message.editedAt && <span className="mr-auto">Edited</span>}
                       {timestamp ? (
@@ -808,6 +1005,7 @@ export default function ChatPanel({
               className="flex min-h-10 w-full items-center gap-2 rounded-lg px-3 text-left text-sm hover:bg-slate-500/10 focus-visible:outline-2 focus-visible:outline-blue-500">
               <Reply size={15} aria-hidden="true" /> Reply
             </button>}
+          {menuMessage && !menuMessage.isDeletedForEveryone && <button type="button" role="menuitem" onClick={() => { setMessageMenu(null); openReactionPicker(menuMessage.id, messageMenu.anchor); }} className="flex min-h-10 w-full items-center gap-2 rounded-lg px-3 text-left text-sm hover:bg-slate-500/10"><span>{String.fromCodePoint(0x1f60a)}</span> React</button>}
           {canEditMenuMessage && <button type="button" role="menuitem"
             onClick={() => { setMessageMenu(null); beginEdit(menuMessage); }}
             className="flex min-h-10 w-full items-center gap-2 rounded-lg px-3 text-left text-sm hover:bg-slate-500/10 focus-visible:outline-2 focus-visible:outline-blue-500">
@@ -826,6 +1024,30 @@ export default function ChatPanel({
           </button>}
         </div>, document.body,
       )}
+      {reactionError && <div role="alert" className="fixed bottom-20 left-1/2 z-[120] -translate-x-1/2 rounded-xl bg-red-700 px-4 py-2 text-sm text-white">{reactionError}</div>}
+      {reactionDialog && reactionDialogMessage && reactionDialogPosition && createPortal(
+        <section ref={reactionDialogRef} role="dialog" aria-label="Message reactions"
+          className={`fixed z-[130] flex flex-col overflow-hidden rounded-2xl border shadow-2xl ${isDark ? "border-[#303030] bg-[#202020] text-white" : "border-slate-200 bg-white text-slate-900"}`}
+          style={{ left: reactionDialogPosition.left, top: reactionDialogPosition.top, width: reactionDialogPosition.width, height: reactionDialogPosition.height }}>
+          <header className="flex shrink-0 items-center justify-between px-4 py-2.5">
+            <h2 className="text-base font-semibold">{totalReactionCount} {totalReactionCount === 1 ? "reaction" : "reactions"}</h2>
+            <button type="button" aria-label="Close reactions" onClick={() => setReactionDialog(null)} className="flex size-8 items-center justify-center rounded-full text-slate-400 hover:bg-white/10 focus-visible:outline-2 focus-visible:outline-blue-500"><X size={18} aria-hidden="true" /></button>
+          </header>
+          <div role="group" aria-label="All reaction types" className="flex shrink-0 items-center gap-1.5 overflow-x-auto border-b px-3 pb-2.5 [scrollbar-width:none]">
+            <button type="button" aria-label="Add reaction" title="Add reaction" onClick={() => { const id = reactionDialog.messageId; setReactionDialog(null); openReactionPicker(id); }} className={`flex size-9 shrink-0 items-center justify-center rounded-full border ${isDark ? "border-[#3a3a3a] text-slate-300 hover:bg-white/10" : "border-slate-200 text-slate-600 hover:bg-slate-100"}`}><Plus size={18} aria-hidden="true" /></button>
+            {reactionDialogMessage.reactions.map((reaction) => <span key={reaction.emoji} aria-label={`${reaction.emoji}, ${reaction.count}`} className={`flex h-9 shrink-0 items-center gap-1 rounded-full border px-2.5 text-sm ${isDark ? "border-transparent bg-white/5" : "border-slate-200 bg-slate-50"}`}><span>{reaction.emoji}</span><span className="font-semibold">{reaction.count}</span></span>)}
+          </div>
+          <ul aria-label="All reactors" className="min-h-0 flex-1 divide-y overflow-y-auto px-3">
+            {reactionDialogParticipants.map((participant, index) => {
+              const name = participant.isViewer ? "You" : participant.name;
+              const content = <><span className={`flex size-9 shrink-0 items-center justify-center rounded-full text-sm font-semibold ${isDark ? "bg-[#363636] text-slate-200" : "bg-slate-200 text-slate-700"}`}>{name.slice(0, 1).toUpperCase()}</span><span className="min-w-0 flex-1 text-left"><span className="block truncate text-sm font-medium">{name}</span>{participant.isViewer && <span className="block text-xs text-slate-400">Click to remove</span>}</span><span className="text-xl" aria-hidden="true">{participant.emoji}</span></>;
+              return <li key={`${participant.name}-${participant.emoji}-${index}`} className="flex min-h-14 items-center">{participant.isViewer
+                ? <button type="button" aria-label={`Remove your ${participant.emoji} reaction`} onClick={() => void react(reactionDialogMessage, null)} className="flex w-full items-center gap-3 rounded-lg py-2 focus-visible:outline-2 focus-visible:outline-blue-500">{content}</button>
+                : <div className="flex w-full items-center gap-3 py-2">{content}</div>}</li>;
+            })}
+            {!reactionDialogParticipants.length && <li className="py-5 text-sm text-slate-400">No reactions yet.</li>}
+          </ul>
+        </section>, document.body)}
       {deleteDialog && <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4" role="presentation">
         <div ref={deleteDialogRef} role="dialog" tabIndex={-1} aria-modal="true" aria-labelledby="delete-message-title"
           onKeyDown={(event) => {
@@ -843,6 +1065,22 @@ export default function ChatPanel({
         </div>
       </div>}
     </section>
+    {activeReactionTarget?.mode === "picker" && reactionPosition && <EmojiPickerPopover id={`reaction-picker-${activeReactionTarget.id}`} isDark={isDark} anchored position={reactionPosition} anchorRef={reactionAnchorRef} onDismiss={() => setReactionTarget(null)} onSelect={(emoji) => { const message = messages.find((item) => item.id === activeReactionTarget.id); if (message) void react(message, emoji); }} />}
+      {activeReactionTarget?.mode === "trigger" && reactionTriggerPosition && createPortal(
+        <button type="button" data-reaction-trigger={activeReactionTarget.id} aria-label="Open reaction options" title="React to message"
+          onMouseEnter={() => window.clearTimeout(reactionDismissTimerRef.current)}
+          onMouseLeave={() => { reactionDismissTimerRef.current = window.setTimeout(() => setReactionTarget((current) => current?.id === activeReactionTarget.id && current.mode === "trigger" ? null : current), 180); }}
+          onClick={() => { window.clearTimeout(reactionDismissTimerRef.current); setReactionTarget({ id: activeReactionTarget.id, mode: "bar" }); }}
+          className={`fixed z-[106] flex size-9 items-center justify-center text-slate-400 transition-transform duration-150 hover:scale-110 hover:text-blue-400 focus-visible:outline-2 focus-visible:outline-blue-500 motion-reduce:transition-none ${isDark ? "" : "hover:text-blue-600"}`}
+          style={{ left: reactionTriggerPosition.left, top: reactionTriggerPosition.top }}>
+          <Smile size={21} strokeWidth={1.8} aria-hidden="true" />
+        </button>, document.body)}
+      {activeReactionTarget?.mode === "bar" && reactionBarPosition && reactionBarPosition.width >= 220 && createPortal(
+        <div role="toolbar" aria-label="Quick reactions" onMouseEnter={() => window.clearTimeout(reactionDismissTimerRef.current)} className={`fixed z-[105] flex items-center gap-0.5 rounded-full border p-1 shadow-xl backdrop-blur-md ${isDark ? "border-slate-700 bg-[#111d31]/95 text-white" : "border-slate-200 bg-white/95 text-slate-800"}`} style={{ left: reactionBarPosition.left, top: reactionBarPosition.top, width: reactionBarPosition.width }}>
+          {["\u{1F44D}","\u2764\uFE0F","\u{1F602}","\u{1F62E}","\u{1F622}","\u{1F64F}"].map((emoji) => <button key={emoji} type="button" aria-label={`React ${emoji}`} onClick={() => { const message = messages.find((m) => m.id === activeReactionTarget.id); if (message) void react(message, emoji); }} className="flex size-9 shrink-0 items-center justify-center rounded-full text-xl transition-transform duration-150 hover:scale-125 hover:bg-slate-500/15 focus-visible:outline-2 focus-visible:outline-blue-500 motion-reduce:transition-none">{emoji}</button>)}
+          <span aria-hidden="true" className="mx-0.5 h-6 w-px bg-slate-400/40" />
+          <button type="button" aria-label="More reactions" onClick={() => openReactionPicker(activeReactionTarget.id)} className="flex size-9 shrink-0 items-center justify-center rounded-full text-xl hover:bg-slate-500/15 focus-visible:outline-2 focus-visible:outline-blue-500" title="More reactions">+</button>
+        </div>, document.body)}
     {contactInfoOpen && (
       <ContactInfoPanel key={selectionKey} id={contactInfoId} conversation={conversation} displayName={displayName}
         contactName={contactName} onSaveContactName={onSaveContactName} history={history} isDark={isDark}

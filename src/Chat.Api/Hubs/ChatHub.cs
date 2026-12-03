@@ -255,6 +255,27 @@ public partial class ChatHub : Hub
         }
     }
 
+    public async Task ReactToMessage(int messageId, string? emoji)
+    {
+        if (!Guid.TryParse(Context.UserIdentifier, out var userId)) throw new HubException("User identity not found.");
+        try
+        {
+            MessageReactionDto result;
+            using (await _privacyAccess.EnterAsync(userId, Context.ConnectionAborted))
+            {
+                var conversationId = await _privacy.MessageConversationAsync(messageId, userId);
+                await RequirePrivacyAsync(conversationId);
+                result = await _chatService.SetReactionAsync(messageId, userId, emoji);
+            }
+            var participants = new[] { userId, await _chatService.GetOtherParticipantIdAsync(result.ConversationId, userId) };
+            foreach (var participant in participants)
+                try { await _privateEvents.SendAsync(participant, result.ConversationId, "MessageReactionsUpdated", result); }
+                catch (PrivacyException) { /* locked or no longer authorized connection */ }
+        }
+        catch (Exception ex) when (ex is ArgumentException or UnauthorizedAccessException or KeyNotFoundException)
+        { throw new HubException(ex.Message); }
+    }
+
 
 
     public override async Task OnDisconnectedAsync(Exception? exception)

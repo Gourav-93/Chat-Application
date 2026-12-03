@@ -58,10 +58,30 @@ export function applyMessageDeleted(previous, { messageId, conversationId, every
   deleted.set(messageId, deletion);
   if (deletion === "me") messages.delete(messageId);
   else if (prior) messages.set(messageId, { ...prior, text: "This message was deleted",
-    location: null, attachments: [], editedAt: null, type: 0, isDeletedForEveryone: true });
+    location: null, attachments: [], reactions: [], editedAt: null, type: 0, isDeletedForEveryone: true });
   return { ...previous, messages, deleted, revision: previous.revision + 1,
     visibility: { conversationId, version: (previous.visibility?.version || 0) + 1 } };
 }
+
+export function applyReactionUpdate(previous, { messageId, conversationId, reactions }) {
+  const existing = previous.messages.get(messageId);
+  if (!existing || existing.conversationId !== conversationId || previous.deleted.has(messageId) || existing.isDeletedForEveryone) return previous;
+  const messages = new Map(previous.messages);
+  messages.set(messageId, { ...existing, reactions, reactionRevision: (existing.reactionRevision || 0) + 1 });
+  return { ...previous, messages, revision: previous.revision + 1 };
+}
+
+export function preserveReactionUpdates(pageMessages, liveMessages) {
+  const merged = new Map(pageMessages);
+  for (const [id, live] of liveMessages) {
+    const page = merged.get(id);
+    if (page && page.conversationId === live.conversationId && live.reactionRevision) {
+      merged.set(id, { ...page, reactions: live.reactions, reactionRevision: live.reactionRevision });
+    }
+  }
+  return merged;
+}
+
 
 export default function useChatSession() {
   const privacy = useSyncExternalStore(subscribePrivacy, getPrivacySnapshot);
@@ -263,6 +283,7 @@ export default function useChatSession() {
       })),
       onVisibilityChanged: (event) => update((previous) => applyVisibility(previous, event)),
       onMessageDeleted: (event) => update((previous) => applyMessageDeleted(previous, event)),
+      onReactionUpdated: (event) => update((previous) => applyReactionUpdate(previous, event)),
       onSessionReplaced: (message) => {
         if (!active) return;
         stopRecovery();
@@ -457,6 +478,11 @@ export default function useChatSession() {
     await owner.service.deleteMessageForEveryone(messageId);
   }, [owner, requiresSignIn]);
 
+  const reactToMessage = useCallback(async (messageId, emoji) => {
+    if (!owner || requiresSignIn) throw new Error("Your session is unavailable.");
+    return owner.service.reactToMessage(messageId, emoji);
+  }, [owner, requiresSignIn]);
+
   const applyMessageDeletion = useCallback((message, everyone) => {
     if (!owner || requiresSignIn) return;
     setState((previous) => previous?.owner === owner
@@ -476,7 +502,7 @@ export default function useChatSession() {
   }, [owner, requiresSignIn]);
 
   return {
-    owner, userId, requiresSignIn, send, editMessage, deleteMessageForMe, deleteMessageForEveryone, applyMessageDeletion, start, retryReceipts, setTyping, subscribeTyping, clearCachedVisibility,
+    owner, userId, requiresSignIn, send, editMessage, deleteMessageForMe, deleteMessageForEveryone, reactToMessage, applyMessageDeletion, start, retryReceipts, setTyping, subscribeTyping, clearCachedVisibility,
     receipts: current && !requiresSignIn ? state.receipts : EMPTY_MESSAGES,
     presence: current && !requiresSignIn && state.status === "connected" ? state.presence : EMPTY_MESSAGES,
     receiptError: current ? state.receiptError : "",

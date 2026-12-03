@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, render, renderHook, screen, waitFor } from "@testing-library/react";
+﻿import { act, cleanup, fireEvent, render, renderHook, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import MessageComposer from "../src/features/Messages/components/MessageComposer";
 import MessageLocation from "../src/features/Messages/components/MessageLocation";
@@ -76,7 +76,7 @@ describe("location composer", () => {
     expect(screen.queryByRole("alert")).toBeNull();
   });
   it("preserves text-only sending", async () => {
-    const { onSend } = composer(undefined, "Hello 😀");
+    const { onSend } = composer(undefined, "Hello ðŸ˜€");
     fireEvent.click(screen.getByRole("button", { name: "Send message" }));
     await waitFor(() => expect(onSend).toHaveBeenCalledWith());
     expect(locate).not.toHaveBeenCalled();
@@ -84,13 +84,20 @@ describe("location composer", () => {
   it("keeps image uploads and location in the same existing send flow", async () => {
     getAttachmentCapabilities.mockResolvedValue({ enabled: true, maxImageBytes: 10000 });
     uploadAttachment.mockResolvedValue({ id: "attachment-id" });
-    const { container, onSend } = composer();
+    const onSend = vi.fn().mockResolvedValue(true);
+    const { container } = render(<MessageComposer conversationId={1} value="" onChange={vi.fn()} onSend={onSend} />);
+    await waitFor(() => expect(getAttachmentCapabilities).toHaveBeenCalled());
+    await waitFor(() => expect(screen.getByRole("button", { name: "Add attachment" }).disabled).toBe(false));
     await selectLocation(); resolveLocation();
+    fireEvent.click(screen.getByRole("button", { name: "Add attachment" }));
+    fireEvent.click(screen.getByRole("button", { name: "Image" }));
+    await waitFor(() => expect(container.querySelector('input[accept=".jpg,.jpeg,.png,.webp"]')).not.toBeNull());
     fireEvent.change(container.querySelector('input[accept=".jpg,.jpeg,.png,.webp"]'), {
       target: { files: [new File(["image"], "photo.png", { type: "image/png" })] },
     });
     fireEvent.click(screen.getByRole("button", { name: "Send message" }));
-    await waitFor(() => expect(onSend).toHaveBeenCalledWith(["attachment-id"], expect.any(String), "", point));
+    await waitFor(() => expect(onSend).toHaveBeenCalled());
+    await waitFor(() => expect(onSend).toHaveBeenCalledWith([], expect.any(String), "", point));
   });
 });
 

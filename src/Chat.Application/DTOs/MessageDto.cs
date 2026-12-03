@@ -19,6 +19,14 @@ public class MessageDto
   public DateTime? ReadAt { get; set; }
   public DateTime? EditedAt { get; set; }
     public bool IsDeletedForEveryone { get; set; }
+  public List<ReactionSummaryDto> Reactions { get; set; } = [];
 }
+
+public sealed record ReactionParticipantDto(string Name, bool IsViewer);
+public sealed record ReactionSummaryDto(string Emoji, int Count, bool ReactedByMe, string[] Names)
+{
+  public ReactionParticipantDto[] Reactors { get; init; } = [];
+}
+public sealed record MessageReactionDto(int MessageId, int ConversationId, List<ReactionSummaryDto> Reactions);
 
 public sealed record ReplyPreviewDto(Guid? SenderId, string? SenderName, string Text, string? Kind, DateTime? SentAt = null);
