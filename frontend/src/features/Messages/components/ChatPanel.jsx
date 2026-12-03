@@ -382,7 +382,7 @@ export default function ChatPanel({
     const margin = 8;
     const gap = 6;
     const bounds = menu.getBoundingClientRect();
-    const width = Math.min(bounds.width, window.innerWidth - margin * 2);
+    const width = Math.min(bounds.width, 240, window.innerWidth - margin * 2);
     const visible = viewportRef.current?.getBoundingClientRect();
     const safeTop = Math.max(margin, visible?.top ?? margin);
     const safeBottom = Math.min(window.innerHeight - margin, visible?.bottom ?? window.innerHeight - margin);
@@ -994,7 +994,7 @@ export default function ChatPanel({
       {messageMenu && createPortal(
         <div ref={messageMenuRef} role="menu" aria-labelledby={`message-menu-trigger-${messageMenu.id}`}
           style={{ left: messageMenu.left, top: messageMenu.top, maxHeight: messageMenu.maxHeight }}
-          className={`fixed z-[100] w-48 max-w-[calc(100vw-1rem)] overflow-y-auto rounded-xl border p-1 shadow-xl transition-[opacity,transform] duration-150 ease-out motion-reduce:transition-none ${messageMenu.visible ? "scale-100 opacity-100" : "scale-95 opacity-0"} ${isDark ? "border-[#293854] bg-[#111d31] text-slate-200" : "border-slate-200 bg-white text-slate-700"}`}>
+          className={`fixed z-[100] w-60 max-w-[calc(100vw-1rem)] overflow-y-auto rounded-2xl border p-1.5 shadow-[0_8px_28px_rgba(0,0,0,.35)] transition-[opacity,transform] duration-150 ease-out motion-reduce:transition-none ${messageMenu.visible ? "scale-100 opacity-100" : "scale-95 opacity-0"} ${isDark ? "border-[#303b45] bg-[#202c33] text-[#e9edef]" : "border-slate-200 bg-white text-slate-700"}`}>
           {menuMessage && messages.some((message) => message.id === menuMessage.id && !message.isDeletedForEveryone) &&
             !blocked && !activeEdit && !session.sending?.pending &&
             session.status === "connected" && !session.requiresSignIn && <button type="button" role="menuitem"
@@ -1002,19 +1002,19 @@ export default function ChatPanel({
                 setMessageMenu(null);
                 setReplySelection({ id: menuMessage.id, selectionKey });
               }}
-              className="flex min-h-10 w-full items-center gap-2 rounded-lg px-3 text-left text-sm hover:bg-slate-500/10 focus-visible:outline-2 focus-visible:outline-blue-500">
+              className="flex min-h-12 w-full items-center gap-3 rounded-xl px-3.5 text-left text-[15px] hover:bg-white/10 focus-visible:outline-2 focus-visible:outline-blue-500">
               <Reply size={15} aria-hidden="true" /> Reply
             </button>}
-          {menuMessage && !menuMessage.isDeletedForEveryone && <button type="button" role="menuitem" onClick={() => { setMessageMenu(null); openReactionPicker(menuMessage.id, messageMenu.anchor); }} className="flex min-h-10 w-full items-center gap-2 rounded-lg px-3 text-left text-sm hover:bg-slate-500/10"><span>{String.fromCodePoint(0x1f60a)}</span> React</button>}
+          {menuMessage && !menuMessage.isDeletedForEveryone && <button type="button" role="menuitem" onClick={() => { setMessageMenu(null); openReactionPicker(menuMessage.id, messageMenu.anchor); }} className="flex min-h-12 w-full items-center gap-3 rounded-xl px-3.5 text-left text-[15px] hover:bg-white/10"><span className="text-lg">{String.fromCodePoint(0x1f60a)}</span> React</button>}
           {canEditMenuMessage && <button type="button" role="menuitem"
             onClick={() => { setMessageMenu(null); beginEdit(menuMessage); }}
-            className="flex min-h-10 w-full items-center gap-2 rounded-lg px-3 text-left text-sm hover:bg-slate-500/10 focus-visible:outline-2 focus-visible:outline-blue-500">
+            className="flex min-h-12 w-full items-center gap-3 rounded-xl px-3.5 text-left text-[15px] hover:bg-white/10 focus-visible:outline-2 focus-visible:outline-blue-500">
             <Pencil size={15} aria-hidden="true" /> Edit
           </button>}
           {canEditMenuMessage && <div role="separator" className="my-1 border-t border-slate-500/20" />}
           <button type="button" role="menuitem"
             onClick={() => { setMessageMenu(null); requestDelete(menuMessage, false, messageMenu.anchor); }}
-            className="flex min-h-10 w-full items-center gap-2 rounded-lg px-3 text-left text-sm hover:bg-slate-500/10 focus-visible:outline-2 focus-visible:outline-blue-500">
+            className="flex min-h-12 w-full items-center gap-3 rounded-xl px-3.5 text-left text-[15px] hover:bg-white/10 focus-visible:outline-2 focus-visible:outline-blue-500">
             <Trash2 size={15} aria-hidden="true" /> Delete for Me
           </button>
           {canDeleteForEveryone && <button type="button" role="menuitem"
@@ -1076,7 +1076,7 @@ export default function ChatPanel({
           <Smile size={21} strokeWidth={1.8} aria-hidden="true" />
         </button>, document.body)}
       {activeReactionTarget?.mode === "bar" && reactionBarPosition && reactionBarPosition.width >= 220 && createPortal(
-        <div role="toolbar" aria-label="Quick reactions" onMouseEnter={() => window.clearTimeout(reactionDismissTimerRef.current)} className={`fixed z-[105] flex items-center gap-0.5 rounded-full border p-1 shadow-xl backdrop-blur-md ${isDark ? "border-slate-700 bg-[#111d31]/95 text-white" : "border-slate-200 bg-white/95 text-slate-800"}`} style={{ left: reactionBarPosition.left, top: reactionBarPosition.top, width: reactionBarPosition.width }}>
+        <div role="toolbar" aria-label="Quick reactions" onMouseEnter={() => window.clearTimeout(reactionDismissTimerRef.current)} className={`fixed z-[105] flex items-center gap-0.5 rounded-full border p-1 shadow-[0_4px_18px_rgba(0,0,0,.35)] backdrop-blur-md ${isDark ? "border-[#303b45] bg-[#202c33]/95 text-white" : "border-slate-200 bg-white/95 text-slate-800"}`} style={{ left: reactionBarPosition.left, top: reactionBarPosition.top, width: reactionBarPosition.width }}>
           {["\u{1F44D}","\u2764\uFE0F","\u{1F602}","\u{1F62E}","\u{1F622}","\u{1F64F}"].map((emoji) => <button key={emoji} type="button" aria-label={`React ${emoji}`} onClick={() => { const message = messages.find((m) => m.id === activeReactionTarget.id); if (message) void react(message, emoji); }} className="flex size-9 shrink-0 items-center justify-center rounded-full text-xl transition-transform duration-150 hover:scale-125 hover:bg-slate-500/15 focus-visible:outline-2 focus-visible:outline-blue-500 motion-reduce:transition-none">{emoji}</button>)}
           <span aria-hidden="true" className="mx-0.5 h-6 w-px bg-slate-400/40" />
           <button type="button" aria-label="More reactions" onClick={() => openReactionPicker(activeReactionTarget.id)} className="flex size-9 shrink-0 items-center justify-center rounded-full text-xl hover:bg-slate-500/15 focus-visible:outline-2 focus-visible:outline-blue-500" title="More reactions">+</button>

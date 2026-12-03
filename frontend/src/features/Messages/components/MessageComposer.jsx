@@ -658,7 +658,7 @@ export default function MessageComposer({
             aria-controls={emojiOpen ? pickerId : undefined}
             onClick={toggleEmojiPicker}
             className={
-              "flex size-11 shrink-0 items-center justify-center rounded-xl focus-visible:outline-2 focus-visible:outline-blue-500 disabled:opacity-40 " +
+              "flex size-11 shrink-0 items-center justify-center rounded-full transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-blue-500 disabled:opacity-40 motion-reduce:transition-none " +
               (isDark
                 ? emojiOpen
                   ? "bg-blue-400/15 text-blue-300"

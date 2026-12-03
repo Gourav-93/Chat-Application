@@ -93,7 +93,7 @@ export default function EmojiPickerPopover({
 
   const content = (
     <div id={id} ref={panelRef} role="dialog" aria-label="Emoji picker"
-      className={(anchored ? "chat-emoji-picker z-[110] flex max-w-[calc(100vw-1rem)] flex-col overflow-hidden rounded-xl border shadow-lg " : "chat-emoji-picker absolute inset-x-2 z-10 flex max-w-[22rem] flex-col overflow-hidden rounded-xl border shadow-lg sm:left-4 ") +
+      className={(anchored ? "chat-emoji-picker z-[110] flex max-w-[calc(100vw-1rem)] flex-col overflow-hidden rounded-xl border shadow-[0_8px_28px_rgba(0,0,0,.35)] " : "chat-emoji-picker absolute inset-x-2 z-10 flex max-w-[22rem] flex-col overflow-hidden rounded-2xl border shadow-[0_8px_28px_rgba(0,0,0,.35)] sm:left-4 ") +
         (isDark ? "border-[#293854] bg-[#111d31] text-slate-100" : "border-slate-200 bg-white text-slate-900")}
     >
       <div className="flex shrink-0 justify-end px-1">
