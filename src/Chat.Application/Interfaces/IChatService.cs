@@ -44,4 +44,9 @@ public interface IChatService
 
     Task DeleteConversationForMeAsync(int conversationId, Guid userId);
 
+    Task<MessageReactionDto?> GetMessageReactionsAsync(
+    int messageId,
+    int conversationId,
+    Guid viewerId);
+
 }

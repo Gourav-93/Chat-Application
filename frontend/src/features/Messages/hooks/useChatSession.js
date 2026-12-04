@@ -63,12 +63,47 @@ export function applyMessageDeleted(previous, { messageId, conversationId, every
     visibility: { conversationId, version: (previous.visibility?.version || 0) + 1 } };
 }
 
-export function applyReactionUpdate(previous, { messageId, conversationId, reactions }) {
-  const existing = previous.messages.get(messageId);
-  if (!existing || existing.conversationId !== conversationId || previous.deleted.has(messageId) || existing.isDeletedForEveryone) return previous;
-  const messages = new Map(previous.messages);
-  messages.set(messageId, { ...existing, reactions, reactionRevision: (existing.reactionRevision || 0) + 1 });
-  return { ...previous, messages, revision: previous.revision + 1 };
+export function applyReactionUpdate(
+    previous,
+    { messageId, conversationId, reactions }
+) {
+    if (
+        !Number.isSafeInteger(messageId) ||
+        messageId < 1 ||
+        !Number.isSafeInteger(conversationId) ||
+        conversationId < 1 ||
+        !Array.isArray(reactions) ||
+        previous.deleted.has(messageId)
+    ) {
+        return previous;
+    }
+
+    const existing = previous.messages.get(messageId);
+
+    if (
+        existing &&
+        (
+            existing.conversationId !== conversationId ||
+            existing.isDeletedForEveryone
+        )
+    ) {
+        return previous;
+    }
+
+    const reactionUpdates = new Map(
+        previous.reactionUpdates
+    );
+
+    reactionUpdates.set(messageId, {
+        messageId,
+        conversationId,
+        reactions
+    });
+
+    return {
+        ...previous,
+        reactionUpdates
+    };
 }
 
 export function preserveReactionUpdates(pageMessages, liveMessages) {
@@ -307,6 +342,7 @@ export default function useChatSession() {
           messages: status === "connected" ? new Map() : previous.messages,
           historyEpoch: status === "connected" ? (previous.historyEpoch || 0) + 1 : previous.historyEpoch,
           presence: status === "connected" ? previous.presence : new Map(),
+          reactionUpdates: status === "connected" ? new Map() : previous.reactionUpdates,
         }));
         if (status === "connected") {
           clearRetryTimer();
@@ -397,7 +433,7 @@ export default function useChatSession() {
     // StrictMode's discarded owner cannot publish or start a transport.
     Promise.resolve().then(() => {
       if (!active) return;
-      setState({ owner, messages: new Map(), deleted: new Map(), receipts: new Map(), presence: new Map(), historyEpoch: 0,
+      setState({ owner, messages: new Map(), deleted: new Map(), receipts: new Map(),reactionUpdates: new Map(), presence: new Map(), historyEpoch: 0,
         receiptError: "", revision: 0, blockRevision: 0, status: "connecting", error: "", failure: null, expired: false });
       checkExpiry();
       startConnection();
@@ -517,5 +553,8 @@ export default function useChatSession() {
     historyEpoch: current ? state.historyEpoch : 0,
     visibility: current ? state.visibility : null,
     sending: sending?.owner === owner ? sending : null,
+    reactionUpdates: current && !requiresSignIn
+        ? state.reactionUpdates
+        : EMPTY_MESSAGES,
   };
 }

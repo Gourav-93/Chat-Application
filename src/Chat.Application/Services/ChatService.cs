@@ -879,4 +879,36 @@ public class ChatService : IChatService
             ? conversation.UserBId
             : conversation.UserAId;
     }
+
+    public async Task<MessageReactionDto?> GetMessageReactionsAsync(
+    int messageId,
+    int conversationId,
+    Guid viewerId)
+{
+    var visible = await _context
+        .VisibleMessages(viewerId)
+        .AsNoTracking()
+        .AnyAsync(m =>
+            m.Id == messageId &&
+            m.ConversationId == conversationId &&
+            !m.IsDeletedForEveryone);
+
+    if (!visible)
+        return null;
+
+    var dto = new MessageDto
+    {
+        Id = messageId,
+        ConversationId = conversationId
+    };
+
+    await PopulateReactionsAsync(
+        [dto],
+        viewerId);
+
+    return new MessageReactionDto(
+        messageId,
+        conversationId,
+        dto.Reactions);
+}
 }

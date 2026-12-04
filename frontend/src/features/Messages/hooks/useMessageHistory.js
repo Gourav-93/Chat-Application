@@ -11,7 +11,7 @@
 import { previewFromMessage } from "../components/replyPreview";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { mergeMessageContent, mergeMessageReceipts } from "../services/MessageHistoryService";
-import { preserveReactionUpdates } from "./useChatSession";
+// import { preserveReactionUpdates } from "./useChatSession";
 
 const PAGE_SIZE = 30;
 const EMPTY_MESSAGES = [];
@@ -62,12 +62,12 @@ export default function useMessageHistory(selection, session) {
             unique.set(message.id, { ...mergeMessageContent(unique.get(message.id), message),
               ...mergeMessageReceipts(unique.get(message.id), message) });
           }
-          const stable = preserveReactionUpdates(unique, new Map([...session.messages].filter(([, item]) => item.conversationId === conversationId)));
+          // const stable = preserveReactionUpdates(unique, new Map([...session.messages].filter(([, item]) => item.conversationId === conversationId)));
           return {
             owner,
             selectionKey,
             requestKey,
-            messages: [...stable.values()].sort((a, b) =>
+            messages: [...unique.values()].sort((a, b) =>
               Date.parse(a.sentAt) - Date.parse(b.sentAt) || a.id - b.id,
             ),
             loadedPage: page,
@@ -100,7 +100,7 @@ export default function useMessageHistory(selection, session) {
     return () => { active = false; };
   }, [
     ownerReady, owner, expired, conversationId,
-    selectionKey, requestKey, page, session.messages,
+    selectionKey, requestKey, page, 
   ]);
 
   const sameSelection = Boolean(
@@ -165,7 +165,23 @@ export default function useMessageHistory(selection, session) {
         unique.set(id, { ...message, ...mergeMessageReceipts(message, receipt) });
       }
     }
+    for (const [id, message] of unique) {
+    const update = session.reactionUpdates?.get(id);
+
+    if (
+        update &&
+        update.conversationId === message.conversationId &&
+        !message.isDeletedForEveryone &&
+        !session.deleted.has(id)
+    ) {
+        unique.set(id, {
+            ...message,
+            reactions: update.reactions
+        });
+    }
+}
     return [...unique.values()].map((message) => {
+      
       if (!message.replyToMessageId || message.isDeletedForEveryone) return message;
       const deletion = session.deleted.get(message.replyToMessageId);
       const original = unique.get(message.replyToMessageId);
@@ -186,7 +202,7 @@ export default function useMessageHistory(selection, session) {
       }
       return { ...message, replyPreview };
     }).sort((a, b) => Date.parse(a.sentAt) - Date.parse(b.sentAt) || a.id - b.id);
-  }, [ownerReady, conversationId, pageMessages, session.messages, session.receipts, session.deleted, session.visibility]);
+  }, [ownerReady, conversationId, pageMessages, session.messages, session.receipts, session.deleted, session.visibility, session.reactionUpdates]);
   const error = !validSession
     ? "Your session could not be authorized. Please sign in again."
     : expired

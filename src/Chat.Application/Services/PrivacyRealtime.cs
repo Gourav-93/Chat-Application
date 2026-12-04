@@ -54,18 +54,34 @@ public sealed class PrivacyRealtime(PrivacyAccessStore access, PrivacyService pr
         if (eventName == "MessageDeletedForEveryone" && payload is MessageDeletionEvent deletion &&
             !await db.VisibleMessages(userId).AsNoTracking().AnyAsync(m => m.Id == deletion.MessageId &&
                 m.ConversationId == conversationId)) return;
-        if (eventName == "MessageReactionsUpdated" && payload is MessageReactionDto reaction)
-        {
-            var visible = await db.VisibleMessages(userId).AsNoTracking().AnyAsync(m => m.Id == reaction.MessageId &&
-                m.ConversationId == conversationId && !m.IsDeletedForEveryone);
-            if (!visible) return;
-            // Rebuild the snapshot while holding this viewer's privacy gate so each
-            // account receives only its own reactedByMe bit and visible names.
-            var snapshot = await chat.GetMessageAsync(conversationId, userId, 1, 100);
-            var message = snapshot.SingleOrDefault(m => m.Id == reaction.MessageId);
-            if (message is null) return;
-            payload = new MessageReactionDto(reaction.MessageId, conversationId, message.Reactions);
-        }
+        // if (eventName == "MessageReactionsUpdated" && payload is MessageReactionDto reaction)
+        // {
+        //     var visible = await db.VisibleMessages(userId).AsNoTracking().AnyAsync(m => m.Id == reaction.MessageId &&
+        //         m.ConversationId == conversationId && !m.IsDeletedForEveryone);
+        //     if (!visible) return;
+        //     // Rebuild the snapshot while holding this viewer's privacy gate so each
+        //     // account receives only its own reactedByMe bit and visible names.
+        //     var snapshot = await chat.GetMessageAsync(conversationId, userId, 1, 100);
+        //     var message = snapshot.SingleOrDefault(m => m.Id == reaction.MessageId);
+        //     if (message is null) return;
+        //     payload = new MessageReactionDto(reaction.MessageId, conversationId, message.Reactions);
+        // }
+
+        if (
+    eventName == "MessageReactionsUpdated" &&
+    payload is MessageReactionDto reaction
+)
+{
+    var snapshot = await chat.GetMessageReactionsAsync(
+        reaction.MessageId,
+        conversationId,
+        userId);
+
+    if (snapshot is null)
+        return;
+
+    payload = snapshot;
+}
         // Take privacy before pair locks everywhere. Never hold a sender privacy
         // gate or a pair lock while waiting for the recipient's privacy gate.
         var presenceEvent = eventName is "UserOnline" or "UserOffline";
