@@ -12,6 +12,7 @@ public interface IChatService
     Task AddReplyPreviewsAsync(IReadOnlyList<MessageDto> messages, Guid viewer);
 
     Task<MessageDto> EditMessageAsync(int messageId, string? text, Guid senderId);
+    Task<MessageReactionDto> SetReactionAsync(int messageId, Guid userId, string? emoji);
 
     Task<MessageDto> DeleteMessageForEveryoneAsync(int messageId, Guid senderId);
 
@@ -42,5 +43,10 @@ public interface IChatService
     Task<(DateTime? ClearedAt, int? ThroughMessageId)> ClearConversationAsync(int conversationId, Guid userId, bool mediaOnly);
 
     Task DeleteConversationForMeAsync(int conversationId, Guid userId);
+
+    Task<MessageReactionDto?> GetMessageReactionsAsync(
+    int messageId,
+    int conversationId,
+    Guid viewerId);
 
 }

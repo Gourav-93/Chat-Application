@@ -1,15 +1,16 @@
 import { describe, expect, it } from "vitest";
 import { mergeMessageContent } from "../src/features/Messages/services/MessageHistoryService";
-import { applyMessageDeleted } from "../src/features/Messages/hooks/useChatSession";
+import { applyMessageDeleted, applyReactionUpdate } from "../src/features/Messages/hooks/useChatSession";
 
 const original = {
   id: 7, text: "secret", location: { latitude: 12, longitude: 34 },
   attachments: [{ id: "file-id", fileName: "private.jpg" }], editedAt: "2026-11-26T12:00:00Z",
+  reactions: [{ emoji: "😮", count: 1, reactedByMe: true, names: ["Me"] }], conversationId: 1,
   isDeletedForEveryone: false,
 };
 const tombstone = {
   id: 7, text: "This message was deleted", location: null, attachments: [],
-  editedAt: null, isDeletedForEveryone: true,
+  editedAt: null, reactions: [], isDeletedForEveryone: true,
 };
 
 describe("deleted-message event ordering", () => {
@@ -41,5 +42,12 @@ describe("deleted-message event ordering", () => {
     const state = { messages: new Map([[7, original]]), deleted: new Map(), revision: 0 };
     const result = applyMessageDeleted(state, { messageId: 7, conversationId: 1, everyone: true });
     expect(result.messages.get(7)).toMatchObject(tombstone);
+    expect(applyReactionUpdate(result, { messageId: 7, conversationId: 1,
+      reactions: [{ emoji: "😮", count: 1, reactedByMe: true, names: ["Me"] }] })).toBe(result);
+  });
+
+  it("clears reaction summaries when a deleted history row wins a merge", () => {
+    const staleTombstone = { ...tombstone, reactions: original.reactions };
+    expect(mergeMessageContent(original, staleTombstone).reactions).toEqual([]);
   });
 });

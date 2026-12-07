@@ -12,6 +12,7 @@ public class PresenceService : IPresenceService
 {
     private readonly IPresenceTracker _tracker;
     private readonly IServiceScopeFactory _scopeFactory;
+    private readonly IHostApplicationLifetime _applicationLifetime;
 
     private readonly ConcurrentDictionary<Guid, CancellationTokenSource>
         _pendingDisconnects = new();
@@ -22,10 +23,21 @@ public class PresenceService : IPresenceService
 
     public PresenceService(
         IPresenceTracker tracker,
-        IServiceScopeFactory scopeFactory)
+        IServiceScopeFactory scopeFactory,
+        IHostApplicationLifetime applicationLifetime)
     {
         _tracker = tracker;
         _scopeFactory = scopeFactory;
+        _applicationLifetime = applicationLifetime;
+        _applicationLifetime.ApplicationStopping.Register(CancelPendingDisconnects);
+    }
+
+    private void CancelPendingDisconnects()
+    {
+        foreach (var pending in _pendingDisconnects.Values)
+        {
+            pending.Cancel();
+        }
     }
 
     public async Task<bool> UserConnectedAsync(Guid userId, string connectionId)
@@ -79,6 +91,9 @@ public class PresenceService : IPresenceService
 
         try
         {
+            if (_applicationLifetime.ApplicationStopping.IsCancellationRequested)
+                return false;
+
             await Task.Delay(_gracePeriod, cancellation.Token);
 
             await userLock.WaitAsync();
@@ -90,6 +105,9 @@ public class PresenceService : IPresenceService
                     return false;
 
                 if (await _tracker.IsOnlineAsync(userId))
+                    return false;
+
+                if (_applicationLifetime.ApplicationStopping.IsCancellationRequested)
                     return false;
 
                 using var scope = _scopeFactory.CreateScope();
@@ -115,6 +133,10 @@ public class PresenceService : IPresenceService
             }
         }
         catch (OperationCanceledException)
+        {
+            return false;
+        }
+        catch (ObjectDisposedException) when (_applicationLifetime.ApplicationStopping.IsCancellationRequested)
         {
             return false;
         }

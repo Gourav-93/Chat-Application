@@ -4,6 +4,8 @@ using Chat.Domain.Entities;
 using Chat.Infrastructure.Data;
 using Microsoft.EntityFrameworkCore;
 using Chat.Infrastructure.Services;
+using System.Globalization;
+using System.Text;
 
 namespace Chat.Application.Services;
 
@@ -344,8 +346,9 @@ public class ChatService : IChatService
     {
         await using var tx = await _context.Database.BeginTransactionAsync();
         // Serialize retries from the same account before checking the unique tombstone key.
-        await _context.Users.Where(u => u.Id == userId)
-            .ExecuteUpdateAsync(s => s.SetProperty(u => u.IsMobileVerified, u => u.IsMobileVerified));
+        if (_context.Database.IsSqlServer())
+            await _context.Users.Where(u => u.Id == userId)
+                .ExecuteUpdateAsync(s => s.SetProperty(u => u.IsMobileVerified, u => u.IsMobileVerified));
         var message = await _context.Messages.Include(m => m.Conversation)
             .SingleOrDefaultAsync(m => m.Id == messageId);
         if (message is null || (message.Conversation.UserAId != userId && message.Conversation.UserBId != userId))
@@ -400,6 +403,7 @@ public class ChatService : IChatService
             await _context.Entry(message).ReloadAsync();
             return await MapAsync(message, message.Conversation);
         }
+        await _context.MessageReactions.Where(r => r.MessageId == messageId).ExecuteDeleteAsync();
         message.IsDeletedForEveryone = true;
         message.DeletedForEveryoneAt = now;
         message.Text = null;
@@ -459,6 +463,8 @@ public class ChatService : IChatService
                 row.SenderId == conversation.UserAId ? conversation.UserBId : conversation.UserAId,
                 _fields.UserName(row.Sender), IncludeMedia(row, settings)));
 
+        await PopulateReactionsAsync(messages, userId);
+
         await AddReplyPreviewsAsync(messages, userId);
 
         // Return messages in chronological order
@@ -490,6 +496,80 @@ public class ChatService : IChatService
         }
 
         return messages;
+    }
+
+    public async Task<MessageReactionDto> SetReactionAsync(int messageId, Guid userId, string? emoji)
+    {
+        var message = await _context.VisibleMessages(userId).Include(m => m.Conversation)
+            .SingleOrDefaultAsync(m => m.Id == messageId && !m.IsDeletedForEveryone);
+        if (message is null)
+            throw new KeyNotFoundException("Message unavailable.");
+        if (emoji is not null && !IsValidReactionEmoji(emoji))
+            throw new ArgumentException("Choose one emoji for your reaction.");
+        await using var tx = _context.Database.IsRelational()
+            ? await _context.Database.BeginTransactionAsync() : null;
+        if (_context.Database.IsSqlServer())
+            await _context.Users.Where(u => u.Id == userId)
+                .ExecuteUpdateAsync(s => s.SetProperty(u => u.IsMobileVerified, u => u.IsMobileVerified));
+        var existing = await _context.MessageReactions.FindAsync(messageId, userId);
+        if (emoji is null)
+        {
+            if (existing is not null) _context.MessageReactions.Remove(existing);
+        }
+        else if (existing?.Emoji == emoji) { /* idempotent retry: preserve the saved reaction */ }
+        else if (existing is null) _context.MessageReactions.Add(new MessageReaction { MessageId = messageId, UserId = userId, Emoji = emoji, UpdatedAt = _clock.GetUtcNow().UtcDateTime });
+        else { existing.Emoji = emoji; existing.UpdatedAt = _clock.GetUtcNow().UtcDateTime; }
+        try { await _context.SaveChangesAsync(); }
+        catch (DbUpdateException) when (existing is null && emoji is not null)
+        {
+            if (tx is not null) await tx.RollbackAsync();
+            _context.ChangeTracker.Clear();
+            await using var retryTx = _context.Database.IsRelational() ? await _context.Database.BeginTransactionAsync() : null;
+            var current = await _context.MessageReactions.FindAsync(messageId, userId);
+            if (current is null) throw;
+            if (current.Emoji == emoji) _context.MessageReactions.Remove(current);
+            else { current.Emoji = emoji; current.UpdatedAt = _clock.GetUtcNow().UtcDateTime; }
+            await _context.SaveChangesAsync();
+            if (retryTx is not null) await retryTx.CommitAsync();
+        }
+        if (tx is not null) await tx.CommitAsync();
+        var dto = new MessageDto { Id = messageId };
+        await PopulateReactionsAsync([dto], userId);
+        return new MessageReactionDto(messageId, message.ConversationId, dto.Reactions);
+    }
+
+    private static bool IsValidReactionEmoji(string emoji)
+    {
+        if (string.IsNullOrWhiteSpace(emoji) || emoji.Length > 16) return false;
+        var hasEmoji = false;
+        foreach (var rune in emoji.EnumerateRunes())
+        {
+            var category = Rune.GetUnicodeCategory(rune);
+            if (category == UnicodeCategory.OtherSymbol ||
+                rune.Value is 0xFE0F or 0x200D or >= 0x1F3FB and <= 0x1F3FF or >= 0xE0020 and <= 0xE007F)
+                hasEmoji = true;
+            else if (category is not (UnicodeCategory.NonSpacingMark or UnicodeCategory.EnclosingMark) &&
+                rune.Value is not (0x20E3 or 0x200D)) return false;
+        }
+        return hasEmoji;
+    }
+
+    private async Task PopulateReactionsAsync(IReadOnlyList<MessageDto> messages, Guid viewer)
+    {
+        var ids = messages.Where(m => !m.IsDeletedForEveryone).Select(m => m.Id).ToArray();
+        if (ids.Length == 0) return;
+        var reactions = await _context.MessageReactions.AsNoTracking().Where(r => ids.Contains(r.MessageId))
+            .Include(r => r.User).ToListAsync();
+        foreach (var message in messages)
+            message.Reactions = reactions.Where(r => r.MessageId == message.Id).GroupBy(r => r.Emoji)
+                .Select(g => new ReactionSummaryDto(g.Key, g.Count(), g.Any(r => r.UserId == viewer),
+                    g.OrderByDescending(r => r.UserId == viewer).ThenBy(r => _fields.UserName(r.User))
+                        .Select(r => _fields.UserName(r.User)).ToArray())
+                {
+                    Reactors = g.OrderByDescending(r => r.UserId == viewer)
+                        .ThenBy(r => _fields.UserName(r.User))
+                        .Select(r => new ReactionParticipantDto(_fields.UserName(r.User), r.UserId == viewer)).ToArray()
+                }).ToList();
     }
 
 
@@ -799,4 +879,36 @@ public class ChatService : IChatService
             ? conversation.UserBId
             : conversation.UserAId;
     }
+
+    public async Task<MessageReactionDto?> GetMessageReactionsAsync(
+    int messageId,
+    int conversationId,
+    Guid viewerId)
+{
+    var visible = await _context
+        .VisibleMessages(viewerId)
+        .AsNoTracking()
+        .AnyAsync(m =>
+            m.Id == messageId &&
+            m.ConversationId == conversationId &&
+            !m.IsDeletedForEveryone);
+
+    if (!visible)
+        return null;
+
+    var dto = new MessageDto
+    {
+        Id = messageId,
+        ConversationId = conversationId
+    };
+
+    await PopulateReactionsAsync(
+        [dto],
+        viewerId);
+
+    return new MessageReactionDto(
+        messageId,
+        conversationId,
+        dto.Reactions);
+}
 }
