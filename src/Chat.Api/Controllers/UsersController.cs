@@ -28,11 +28,18 @@ public class UsersController : ControllerBase
         if (!Guid.TryParse(userIdClaim, out var currentUserId))
             return Unauthorized();
 
-        var users = await _conversationService.SearchUsersAsync(
-            q,
-            currentUserId
-        );
+        try
+        {
+            var users = await _conversationService.SearchUsersAsync(
+                q,
+                currentUserId
+            );
 
-        return Ok(users);
+            return Ok(users);
+        }
+        catch (ArgumentException ex)
+        {
+            return BadRequest(new { message = ex.Message });
+        }
     }
 }

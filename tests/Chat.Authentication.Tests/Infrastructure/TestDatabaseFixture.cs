@@ -7,7 +7,7 @@ public sealed class TestDatabaseFixture : IAsyncLifetime
 {
     public const string DatabaseName = "Sandesh_Auth_Test";
     public string ConnectionString { get; } =
-        $"Server=localhost;Database={DatabaseName};Integrated Security=True;TrustServerCertificate=True;MultipleActiveResultSets=True";
+        $"Server=127.0.0.1;Database={DatabaseName};Integrated Security=True;Encrypt=False;TrustServerCertificate=True;MultipleActiveResultSets=True";
 
     public async Task InitializeAsync()
     {

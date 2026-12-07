@@ -121,13 +121,18 @@ IF @result < 0
 
         var now = DateTime.UtcNow;
 
+        // The browser applock serializes requests for this exact browser. READPAST
+        // prevents an unrelated concurrent registration's uncommitted User row from
+        // deadlocking this availability probe; rows for this browser cannot be skipped
+        // because its applock is held for the whole authentication transaction.
         var occupied = await _db.Users
+            .FromSqlInterpolated($@"
+SELECT * FROM dbo.Users WITH (READPAST, ROWLOCK)
+WHERE ActiveBrowserId = {browserId}
+  AND ActiveSessionId IS NOT NULL
+  AND SessionExpiresAt > {now}")
             .AsNoTracking()
-            .AnyAsync(u =>
-                u.ActiveBrowserId == browserId &&
-                u.ActiveSessionId != null &&
-                u.SessionExpiresAt > now
-            );
+            .AnyAsync();
 
         if (occupied)
         {

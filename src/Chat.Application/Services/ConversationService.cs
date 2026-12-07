@@ -123,38 +123,28 @@ public class ConversationService : IConversationService
     {
         if (section is not ("normal" or "locked" or "archived") || pageNumber < 1 || pageSize is < 1 or > 100 || (long)(pageNumber - 1) * pageSize > int.MaxValue)
             throw new PrivacyException(400, "conversation_query_invalid", "Invalid section or pagination.");
-        var visibleMessages = _context.VisibleMessages(currentUserId);
-        var rows = await _context.Conversations
-            .AsNoTracking()
-            .Where(c =>
-                c.UserAId == currentUserId ||
-                c.UserBId == currentUserId)
-            .Where(c => !_context.UserConversationSettings.Any(s => s.UserId == currentUserId && s.ConversationId == c.Id &&
-                s.ChatDeletedAt != null && !visibleMessages.Any(m => m.ConversationId == c.Id)))
-            .Where(c => section == "locked"
-                ? _context.UserConversationSettings.Any(s => s.UserId == currentUserId && s.ConversationId == c.Id && s.IsLocked)
-                : !_context.UserConversationSettings.Any(s => s.UserId == currentUserId && s.ConversationId == c.Id && s.IsLocked) &&
-                  (section == "archived"
-                    ? _context.UserConversationSettings.Any(s => s.UserId == currentUserId && s.ConversationId == c.Id && s.IsArchived)
-                    : !_context.UserConversationSettings.Any(s => s.UserId == currentUserId && s.ConversationId == c.Id && s.IsArchived)))
-            .Select(c => new
-            {
-                c.Id,
-                IsLocked = _context.UserConversationSettings.Any(s => s.UserId == currentUserId && s.ConversationId == c.Id && s.IsLocked),
-                IsArchived = _context.UserConversationSettings.Any(s => s.UserId == currentUserId && s.ConversationId == c.Id && s.IsArchived),
-
-                OtherUser = c.UserAId == currentUserId ? c.UserB : c.UserA,
-                Last = visibleMessages.Where(m => m.ConversationId == c.Id)
-                    .OrderByDescending(m => m.SentAt).ThenByDescending(m => m.Id).FirstOrDefault(),
-                UnreadCount = visibleMessages.Count(m => m.ConversationId == c.Id &&
-                    m.SenderId != currentUserId && m.ReadAt == null && !m.IsDeletedForEveryone)
-            })
-            .OrderByDescending(c => c.Last == null ? DateTime.MinValue : c.Last.SentAt)
-            .ThenByDescending(c => c.Id)
-            .Skip((pageNumber - 1) * pageSize).Take(pageSize)
+        var candidates = await _context.Conversations.AsNoTracking()
+            .Include(c => c.UserA).Include(c => c.UserB)
+            .Where(c => c.UserAId == currentUserId || c.UserBId == currentUserId)
             .ToListAsync();
+        var rows = new List<dynamic>();
+        foreach (var conversation in candidates)
+        {
+            var settings = await _context.UserConversationSettings.AsNoTracking()
+                .SingleOrDefaultAsync(s => s.UserId == currentUserId && s.ConversationId == conversation.Id);
+            if (section == "locked" ? settings?.IsLocked != true : settings?.IsLocked == true ||
+                (section == "archived" ? settings?.IsArchived != true : settings?.IsArchived == true)) continue;
+            var visible = _context.VisibleMessages(currentUserId).Where(m => m.ConversationId == conversation.Id);
+            if (settings?.ChatDeletedAt != null && !await visible.AnyAsync()) continue;
+            var last = await visible.OrderByDescending(m => m.SentAt).ThenByDescending(m => m.Id).FirstOrDefaultAsync();
+            var unread = await visible.CountAsync(m => m.SenderId != currentUserId && m.ReadAt == null && !m.IsDeletedForEveryone);
+            rows.Add(new { conversation.Id, IsLocked = settings?.IsLocked ?? false, IsArchived = settings?.IsArchived ?? false,
+                OtherUser = conversation.UserAId == currentUserId ? conversation.UserB : conversation.UserA, Last = last, UnreadCount = unread });
+        }
+        var orderedRows = rows.OrderByDescending(c => c.Last is null ? DateTime.MinValue : c.Last.SentAt)
+            .ThenByDescending(c => c.Id).Skip((pageNumber - 1) * pageSize).Take(pageSize).ToList();
 
-        var conversations = rows.Select(row =>
+        var conversations = orderedRows.Select(row =>
         {
             var text = row.Last is null ? null : row.Last.IsDeletedForEveryone
                 ? "This message was deleted" : _fields.Text(row.Last);
