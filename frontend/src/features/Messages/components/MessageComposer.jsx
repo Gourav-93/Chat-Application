@@ -579,7 +579,7 @@ export default function MessageComposer({
         <EmojiPickerPopover
           id={pickerId}
           isDark={isDark}
-          composerRef={composerRef}
+          anchorRef={composerRef}
           triggerRef={emojiTriggerRef}
           onSelect={insertEmoji}
           onDismiss={closeEmojiPicker}
