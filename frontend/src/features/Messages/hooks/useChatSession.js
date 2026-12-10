@@ -259,6 +259,8 @@ export default function useChatSession() {
 
     const hasPendingDelivery = () =>
       Array.from(deliveries.values()).some((entry) => !entry.failed);
+    const hasFailedDelivery = () =>
+      Array.from(deliveries.values()).some((entry) => entry.failed);
 
     const flushDelivery = async () => {
       // Record every wake-up before the single-flight guard. A batch arriving
@@ -279,20 +281,26 @@ export default function useChatSession() {
               if (!active) break;
               delivered.add(id);
               deliveries.delete(id);
+            // } catch {
+            //   if (!active) break;
+            //   entry.failed = true;
+            //   update((previous) => ({ ...previous,
+            //     receiptError: "Some delivery updates failed. You can retry receipts." }));
+            // }
             } catch {
-              if (!active) break;
-              entry.failed = true;
-              update((previous) => ({ ...previous,
-                receiptError: "Some delivery updates failed. You can retry receipts." }));
-            }
+                if (!active) break;
+                if (deliveries.get(id) !== entry || delivered.has(id)) continue;
+                entry.failed = true;
+                update((previous) => ({ ...previous,   receiptError: "Some delivery updates failed. You can retry receipts.",
+                }));
+              }
           }
         } while (active && connectionStatus === "connected" &&
           (deliveryFlushRequested || hasPendingDelivery()));
       } finally {
         flushingDelivery = false;
-        // Failed entries stay in the map. Clear the banner only after the
-        // connected single-flight drain has settled with no work remaining.
-        if (active && connectionStatus === "connected" && deliveries.size === 0) {
+        // Pending work is not a failure; retain the banner only for failed entries.
+        if (active && connectionStatus === "connected" && !hasFailedDelivery()) {
           update((previous) => previous.receiptError
             ? { ...previous, receiptError: "" } : previous);
         }
@@ -305,6 +313,22 @@ export default function useChatSession() {
     owner.retryDeliveries = () => {
       for (const entry of deliveries.values()) entry.failed = false;
       void flushDelivery();
+    };
+    owner.reconcileReadDeliveries = (conversationId, messages) => {
+      if (!sessionCurrent()) return;
+      for (const message of messages) {
+        if (message.conversationId !== conversationId ||
+            message.receiverId?.toLowerCase() !== userId.toLowerCase() ||
+            (!message.deliveredAt && !message.readAt)) continue;
+        const entry = deliveries.get(message.id);
+        if (entry?.conversationId !== conversationId) continue;
+        deliveries.delete(message.id);
+        delivered.add(message.id);
+      }
+      if (!hasFailedDelivery()) {
+        update((previous) => previous.receiptError
+          ? { ...previous, receiptError: "" } : previous);
+      }
     };
     owner.service = createMessageHistoryService(token, expiresAt, {
       onPresenceInvalidated: () => update((previous) => ({
@@ -389,7 +413,7 @@ export default function useChatSession() {
             deliveries.delete(message.id);
           }
           if (!delivered.has(message.id) && !deliveries.has(message.id)) {
-            deliveries.set(message.id, { failed: false });
+            deliveries.set(message.id, { failed: false, conversationId: message.conversationId });
           }
         }
         void flushDelivery();

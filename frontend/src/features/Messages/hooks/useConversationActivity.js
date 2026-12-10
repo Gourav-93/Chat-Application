@@ -112,6 +112,15 @@ export default function useConversationActivity(selection, session, history, ena
       progress.running = true;
       try {
         await owner.service.markRead(conversationId, isCurrent);
+        if (!isCurrent()) return;
+        // MarkRead returns no per-message statuses. Reconcile only receipts
+        // confirmed by a fresh, authorized history response.
+        try {
+          const confirmed = await owner.service.request(conversationId, 1, 100, isCurrent);
+          if (isCurrent()) owner.reconcileReadDeliveries(conversationId, confirmed);
+        } catch {
+          // A failed confirmation leaves delivery entries for manual retry.
+        }
         progress.done = incomingKey;
         if (active) setReadError((previous) =>
           previous?.owner === owner && previous.selectionKey === selectionKey ? null : previous);
