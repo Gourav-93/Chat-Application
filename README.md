@@ -463,5 +463,3 @@ Both features are included together. Message editing encrypts the replacement te
 The full migration order also includes `20261125120551_AddMessageEditedAt` and `20261125170159_AddPerUserConversationClearCutoffs` between location sharing and protection expansion. See [message editing and chat clearing](docs/message-editing-and-chat-clearing.md) and the [staged hashing/encryption DB guide](docs/database-protection.md). If protection is already fully applied, retain its original keys and final schema mode; follow the feature guide for applying only missing earlier additive migrations without downgrading.
 
 
-
-     
