@@ -461,3 +461,7 @@ The guide includes exact PowerShell commands, SSMS checks, fresh/partial/final d
 Both features are included together. Message editing encrypts the replacement text before writing it, and returns `EditedAt` with the decrypted authorized response. History, conversation previews and offline messages apply per-user message/media clearing before returning protected data; another participant's history remains available.
 
 The full migration order also includes `20261125120551_AddMessageEditedAt` and `20261125170159_AddPerUserConversationClearCutoffs` between location sharing and protection expansion. See [message editing and chat clearing](docs/message-editing-and-chat-clearing.md) and the [staged hashing/encryption DB guide](docs/database-protection.md). If protection is already fully applied, retain its original keys and final schema mode; follow the feature guide for applying only missing earlier additive migrations without downgrading.
+
+
+
+     
